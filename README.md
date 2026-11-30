@@ -28,7 +28,7 @@ Open the loopback URL printed by `daemon start` to use the Dashboard. Run `npm s
 
 The examples use `node dist/apps/cli/index.js` from this checkout. Use `npm link` after building if you want the `intercom` command on `PATH`.
 
-## Join from OMP and AGY
+## Join from OMP, AGY and Codex
 
 **OMP.** Start OMP with the built extension. The top-level session joins on startup and keeps its Intercom ID when resumed. Subagents stay outside the roster. Choose `/intercom-id` to enter a new alias in a dialog, or run `/intercom-id omp-a` to set it directly. `/intercom-alias` opens the same dialog.
 
@@ -49,6 +49,20 @@ intercom agy reply INCOMING_MESSAGE_ID 'Here is my reply.' --json
 ```
 
 The bridge uses the conversation context supplied by `run_command`. It verifies the top-level conversation with the local Language Server and injects inbound messages into that conversation. Use `intercom agy pending` to look up unanswered asks.
+
+**Codex.** Build Intercom and add or update this entry in the active Codex profile’s `config.toml`:
+
+```toml
+[mcp_servers.intercom]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/agent-intercom/dist/packages/adapters/codex/server.js"]
+tool_timeout_sec = 660
+env_vars = ["CODEX_HOME", "CODEX_INTERCOM_SOCKET", "INTERCOM_RUNTIME_DIR"]
+```
+
+Start the shared Codex app-server with `codex app-server daemon start`. Open or resume the original thread in a Codex client connected to that server, such as `codex --remote unix://`. Reload the client’s MCP configuration and call `intercom_join` in the thread. Use `intercom_groups`, `intercom_peers`, `intercom_send`, `intercom_ask`, and `intercom_reply` with the same arguments as OMP. `CODEX_INTERCOM_SOCKET` can point to a custom local app-server socket. By default the adapter uses `$CODEX_HOME/app-server-control/app-server-control.sock`.
+
+The adapter binds to the host-provided MCP thread ID and delivers through the native input queue. The Codex receipt confirms queue admission. Use `intercom_reply` to return the result of an ask. Rejoin after the app-server or MCP server restarts.
 
 ## Manage live groups
 
@@ -92,7 +106,7 @@ A successful send returns the persisted message and its delivery records. `adapt
 
 Run `npm test` for the daemon, SDK and CLI integration tests. CI runs with Node.js 24 on macOS and Linux.
 
-The v2 branch uses a separate runtime directory and its own OMP and AGY adapters. For a v2 test, load the v2 OMP extension with the previous Intercom extension disabled for that run. The previous broker and Codex/Alma integrations are available on the v1 line. v2 currently ships OMP and AGY.
+The v2 branch uses a separate runtime directory and ships OMP, AGY, and Codex adapters. For a v2 test, load the v2 OMP extension with the previous Intercom extension disabled for that run. The previous broker and Alma integration are available on the v1 line.
 
 The project is marked `UNLICENSED` and `private: true`. Dependencies retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md).
 

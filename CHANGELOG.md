@@ -14,6 +14,7 @@
 - Open the OMP alias dialog from `/intercom-id` and `/intercom-alias`, and show CLI icons on the Dashboard roster and topology.
 - Preserve multiple memberships per session, with shared peer visibility and group-scoped delivery.
 - Add a read-only System view and connect JoyME Watch to v2 for callbacks across business-group changes.
+- Connect Codex MCP tools to Intercom v2 and deliver messages into the original thread’s native input queue.
 - Use a separate v2 runtime directory. Existing v1 integrations remain available from the v1 line.
 
 ## 1.0.0 — Initial public packaging

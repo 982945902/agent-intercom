@@ -8,8 +8,10 @@ The lockfile records the exact package versions. Direct runtime dependencies shi
 
 | Package | License | Copyright notice |
 | --- | --- | --- |
+| `@modelcontextprotocol/sdk` | MIT | Copyright (c) 2024 Anthropic, PBC |
 | `react` | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. |
 | `react-dom` | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. |
+| `ws` | MIT | Copyright (c) 2011 Einar Otto Stangvik, 2013 Arnout Kazemier and contributors, 2016 Luigi Pinca and contributors. |
 | `zod` | MIT | Copyright (c) 2025 Colin McDonnell |
 
 The Dashboard’s Antigravity and Codex vectors come from `@lobehub/icons-static-svg` 1.106.0 (MIT, LobeHub). The OMP glyph is based on the icon at `omp.sh`, and the Alma icon comes from the Alma application. The marks identify their respective hosts.
