@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { callAgyBridge } from '../../packages/adapters/agy/bridge.js';
 import { isAgyCommand } from '../../packages/adapters/agy/session.js';
+import { CodexHost } from '../../packages/adapters/codex/host.js';
 import { errorPayload, IntercomError, type Results } from '../../packages/sdk/index.js';
 import { createLocalControlSdk } from '../../packages/sdk/node.js';
 
@@ -28,6 +29,9 @@ Run from Antigravity's run_command
   agy ask TO TEXT [--group GROUP_ID] [--timeout-ms MILLISECONDS]
   agy reply MESSAGE_ID TEXT [--client-request-id ID]
   agy broadcast TEXT [--group GROUP_ID] [--client-request-id ID]
+
+Run from a joined Codex thread’s shell tool
+  codex send TO TEXT [--group GROUP_ID] [--client-request-id ID]
 
 --json prints exactly one JSON response with ok and result or error.
 Exit status: 0 success, 1 operation failed, 2 invalid input, 3 unavailable or not joined,
@@ -102,6 +106,14 @@ async function run(argv: string[], signal: AbortSignal): Promise<Value> {
   if (!root) {
     allow();
     return { help };
+  }
+  if (root === 'codex' && rest[0] === 'send') {
+    const [, to, text] = rest;
+    allow('group', 'client-request-id');
+    count(rest, 3);
+    return CodexHost.sendFromShell({
+      to, text, groupId: values.group, clientRequestId: values['client-request-id'],
+    }, signal);
   }
   if (root === 'agy') {
     const [raw, ...args] = rest;
@@ -237,6 +249,7 @@ try {
   else console.error(`${payload.code} ${payload.message}`);
   switch (payload.code) {
     case 'INVALID_REQUEST':
+    case 'CODEX_CONTEXT_REQUIRED':
     case 'AGY_CONTEXT_REQUIRED':
     case 'AGY_INVALID_CONTEXT':
     case 'AGY_SUBAGENT': process.exitCode = 2; break;

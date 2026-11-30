@@ -60,9 +60,11 @@ tool_timeout_sec = 660
 env_vars = ["CODEX_HOME", "CODEX_INTERCOM_SOCKET", "INTERCOM_RUNTIME_DIR"]
 ```
 
-Start the shared Codex app-server with `codex app-server daemon start`. Open or resume the original thread in a Codex client connected to that server, such as `codex --remote unix://`. Reload the client’s MCP configuration and call `intercom_join` in the thread. Use `intercom_groups`, `intercom_peers`, `intercom_send`, `intercom_ask`, and `intercom_reply` with the same arguments as OMP. `CODEX_INTERCOM_SOCKET` can point to a custom local app-server socket. By default the adapter uses `$CODEX_HOME/app-server-control/app-server-control.sock`.
+Start the shared Codex app-server with `codex app-server daemon start`. Run `codex` normally, open or resume the original thread, and call `intercom_join`. Codex CLI automatically connects to the running local daemon. For a custom local socket, set `CODEX_INTERCOM_SOCKET` for the adapter and use `codex --remote unix:///path/to/socket` to connect the CLI to that server.
 
 The adapter binds to the host-provided MCP thread ID and delivers through the native input queue. The Codex receipt confirms queue admission. Use `intercom_reply` to return the result of an ask. Rejoin after the app-server or MCP server restarts.
+
+Send with `intercom_send` over MCP, or run `intercom codex send PEER_ID 'Message text' --json` from the joined thread’s shell tool. The CLI uses the thread ID supplied by Codex and sends through the same MCP registration. Pass `--group GROUP_ID` when both peers share multiple groups. Use `intercom_groups`, `intercom_peers`, `intercom_ask`, and `intercom_reply` over MCP for group discovery and correlated conversations.
 
 ## Manage live groups
 

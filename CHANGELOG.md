@@ -15,6 +15,7 @@
 - Preserve multiple memberships per session, with shared peer visibility and group-scoped delivery.
 - Add a read-only System view and connect JoyME Watch to v2 for callbacks across business-group changes.
 - Connect Codex MCP tools to Intercom v2 and deliver messages into the original thread’s native input queue.
+- Send Intercom messages from a joined Codex CLI thread through its shell tool and document ordinary Codex CLI startup.
 - Use a separate v2 runtime directory. Existing v1 integrations remain available from the v1 line.
 
 ## 1.0.0 — Initial public packaging

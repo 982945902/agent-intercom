@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import WebSocket from 'ws';
 import { z } from 'zod';
-import { IntercomError } from '../../sdk/index.js';
+import { IntercomError, parseInput, type Input, type Results } from '../../sdk/index.js';
 
 const deadlineMs = 5000;
 const responseSchema = z.discriminatedUnion('kind', [
@@ -14,6 +14,11 @@ const responseSchema = z.discriminatedUnion('kind', [
 const loadedThreads = z.object({ data: z.array(z.string()), nextCursor: z.string().nullish() });
 const threadInfo = z.object({ thread: z.object({ id: z.string(), cwd: z.string(), source: z.unknown().optional() }) });
 const queueResult = z.object({ queuedSubmission: z.object({ clientUserMessageId: z.string() }) });
+const toolResult = z.object({
+  content: z.tuple([z.object({ type: z.literal('text'), text: z.string() })]),
+  isError: z.boolean().optional(),
+});
+const toolError = z.object({ code: z.string(), message: z.string(), details: z.unknown() });
 
 function socketPath() {
   return process.env.CODEX_INTERCOM_SOCKET ?? join(process.env.CODEX_HOME || join(homedir(), '.codex'),
@@ -101,6 +106,32 @@ export class CodexHost {
       threadId, clientUserMessageId: messageId, input: [{ type: 'text', text, text_elements: [] }],
     }));
     if (queuedSubmission.clientUserMessageId !== messageId) throw new Error('Codex returned a different message ID');
+  }
+
+  static async sendFromShell(input: Input<'send'>, signal: AbortSignal): Promise<Results['send']> {
+    const threadId = z.uuid().safeParse(process.env.CODEX_THREAD_ID);
+    if (!threadId.success) {
+      throw new IntercomError('CODEX_CONTEXT_REQUIRED', 'Run this command from a Codex thread’s shell tool');
+    }
+    const args = parseInput('send', input);
+    const host = await CodexHost.open(signal, () => {});
+    const cancel = () => host.close();
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      signal.throwIfAborted();
+      const result = toolResult.parse(await host.call('mcpServer/tool/call', {
+        threadId: threadId.data, server: 'intercom', tool: 'intercom_send', arguments: args,
+      }));
+      const payload = JSON.parse(result.content[0].text);
+      if (result.isError) {
+        const error = toolError.parse(payload);
+        throw new IntercomError(error.code, error.message, error.details);
+      }
+      return payload as Results['send'];
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      host.close();
+    }
   }
 
   close(): void { this.socket.terminate(); }
