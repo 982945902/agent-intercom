@@ -23,8 +23,77 @@ interface GroupSubmission {
   expectedMembershipVersions: Record<string, number>;
 }
 
+let supportsDisplayTransition: boolean | undefined;
+
+function canTransitionDisplay(): boolean {
+  if (supportsDisplayTransition !== undefined) return supportsDisplayTransition;
+  if (typeof window === 'undefined' || !window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+    return false;
+  }
+  const probe = document.createElement('div');
+  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+  document.body.appendChild(probe);
+  getComputedStyle(probe).display;
+  probe.style.display = 'none';
+  supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+  probe.remove();
+  return supportsDisplayTransition;
+}
+
+function supportsTopLayerExit(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.CSS?.supports?.('overlay', 'auto')) && canTransitionDisplay();
+}
+
+async function closeDialogAnimated(element: HTMLDialogElement | null) {
+  if (!element?.open) return;
+  if (!supportsTopLayerExit()) {
+    element.setAttribute('data-closing', '');
+    const animations = element.getAnimations({ subtree: true });
+    if (animations.length > 0) {
+      await Promise.race([
+        Promise.allSettled(animations.map(animation => animation.finished)),
+        new Promise<void>(resolve => setTimeout(resolve, 600)),
+      ]);
+    }
+    if (!element.hasAttribute('data-closing')) return;
+    element.removeAttribute('data-closing');
+  }
+  element.close();
+}
+
+function AllGroupsIcon() {
+  return (
+    <svg className="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="9" y="2" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="2" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+function FolderGroupIcon() {
+  return (
+    <svg className="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M2 4.5C2 3.67 2.67 3 3.5 3h2.6c.42 0 .82.18 1.1.5l.6.7c.28.32.68.5 1.1.5h3.6c.83 0 1.5.67 1.5 1.5v5.3c0 .83-.67 1.5-1.5 1.5h-9C2.67 13 2 12.33 2 11.5v-7z"
+        stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function SystemGroupIcon() {
+  return (
+    <svg className="nav-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 1.8L13.2 4v3.8c0 3.1-2.2 5.4-5.2 6.4-3-1-5.2-3.3-5.2-6.4V4L8 1.8z"
+        stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+      <circle cx="8" cy="7.8" r="1.5" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function Dashboard() {
   const [filter, setFilter] = useState({ id: '', since: 0 });
+  const [onlineOnly, setOnlineOnly] = useState(false);
   const [motionPaused, setMotionPaused] = useState(false);
   const live = useLiveEvents(filter);
   const roster = useResource(loadRoster, live.rosterRevision);
@@ -43,16 +112,21 @@ export function Dashboard() {
   const groupNames = useMemo(() => new Map(roster.data?.map(group => [group.id, group.name])), [roster.data]);
   const sessions = useMemo(() => {
     const members = roster.data?.flatMap(group => group.members) ?? [];
-    members.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    members.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     return new Map(members.map(session => [session.id, session]));
   }, [roster.data]);
   const group = roster.data?.find(group => group.id === filter.id);
   const groupId = group?.id;
   const systemScope = group?.id === systemGroupId;
-  const visible = systemScope
-    ? group.members
-    : [...sessions.values()].filter(session => groupId === undefined || session.groupIds.includes(groupId));
-  const selectableVisible = systemScope ? [] : visible.filter(session => session.adapterKind !== 'service');
+  const visible = useMemo(() => {
+    const base = systemScope
+      ? [...group.members]
+      : [...sessions.values()].filter(session => groupId === undefined || session.groupIds.includes(groupId));
+    base.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return base;
+  }, [systemScope, group, sessions, groupId]);
+  const displayed = onlineOnly ? visible.filter(session => session.online) : visible;
+  const selectableVisible = systemScope ? [] : displayed.filter(session => session.adapterKind !== 'service');
   const selectedIds = [...selection].filter(id => sessions.has(id));
   const selectedVisible = selectableVisible.filter(session => selection.has(session.id)).length;
   const allVisibleSelected = selectableVisible.length > 0 && selectedVisible === selectableVisible.length;
@@ -61,9 +135,13 @@ export function Dashboard() {
   const selectionFull = selectedIds.length === selectionLimit;
   const clearVisible = allVisibleSelected || (selectionFull && selectedVisible > 0);
   const online = visible.filter(session => session.online).length;
+  const allOnline = [...sessions.values()].filter(session => session.online).length;
 
   useEffect(() => {
-    if (groupDialog && !dialog.current?.open) dialog.current?.showModal();
+    if (groupDialog && !dialog.current?.open) {
+      dialog.current?.removeAttribute('data-closing');
+      dialog.current?.showModal();
+    }
   }, [groupDialog]);
 
   useEffect(() => {
@@ -132,7 +210,7 @@ export function Dashboard() {
         for (const id of sessionIds) next.delete(id);
         return next;
       });
-      dialog.current?.close();
+      await closeDialogAnimated(dialog.current);
       if (action.mode === 'create') {
         setConfirmation(`Created ${result.group.name}${sessionIds.length ? ` with ${sessionIds.length} ${sessionIds.length === 1 ? 'session' : 'sessions'}` : ''}.`);
       } else {
@@ -160,43 +238,74 @@ export function Dashboard() {
     }
   }
 
+  const streamState = live.streamError ? 'paused' : live.cursor === undefined ? 'connecting' : 'live';
+
   return (
     <div className="dashboard-shell">
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
-          <span>Agent Intercom</span>
+          <div>
+            <span>Agent Intercom</span>
+            <span className="brand-sub">Control Plane</span>
+          </div>
         </div>
         <nav className="group-nav" aria-label="Groups">
           <p className="nav-label">Groups</p>
           <div className="group-filters">
             <button type="button" aria-pressed={groupId === undefined} onClick={() => switchGroup('')}>
-              <i className="group-icon all-icon" aria-hidden="true" />
-              <span className="group-label">All groups</span><span className="group-count">{sessions.size}</span>
+              <AllGroupsIcon />
+              <span className="group-label">All groups</span>
+              <span className="group-meta">
+                {allOnline > 0 && <span className="group-online-pip" aria-hidden="true" />}
+                <span className="group-count">{sessions.size}</span>
+              </span>
             </button>
-            {roster.data?.map(group => (
-              <button type="button" key={group.id} aria-pressed={groupId === group.id} onClick={() => switchGroup(group.id)}>
-                <i className="group-icon" aria-hidden="true" />
-                <span className="group-label">{group.name}</span><span className="group-count">{group.members.length}</span>
-              </button>
-            ))}
+            {roster.data?.map(item => {
+              const itemOnline = item.members.filter(member => member.online).length;
+              return (
+                <button type="button" key={item.id} aria-pressed={groupId === item.id} onClick={() => switchGroup(item.id)}>
+                  {item.id === systemGroupId ? <SystemGroupIcon /> : <FolderGroupIcon />}
+                  <span className="group-label" title={item.name}>{item.name}</span>
+                  <span className="group-meta">
+                    {itemOnline > 0 && <span className="group-online-pip" aria-hidden="true" />}
+                    <span className="group-count">{item.members.length}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </nav>
         <div className="sidebar-status" role="status">
-          <span className="stream" data-state={live.streamError ? 'paused' : live.cursor === undefined ? 'connecting' : 'live'}>
-            {live.streamError ? 'Updates paused' : live.cursor === undefined ? 'Connecting…' : 'Live updates'}
-          </span>
+          <div className="stream-pill">
+            <span className="stream" data-state={streamState}>
+              <span className="stream-dot" aria-hidden="true" />
+              {live.streamError ? 'Updates paused' : live.cursor === undefined ? 'Connecting…' : 'Live updates'}
+            </span>
+          </div>
         </div>
       </aside>
       <main className="workspace" id="workspace">
         <header className="workspace-heading">
           <div>
-            <h1>{groupId ? groupNames.get(groupId) : 'All groups'}</h1>
-            {roster.data && <p className="scope-summary">
-              {visible.length} {visible.length === 1 ? 'session' : 'sessions'}
-              <span className="scope-online">{online} online</span>
-              {systemScope && <span>Read-only roster</span>}
-            </p>}
+            <div className="workspace-title-row">
+              <h1>{groupId ? groupNames.get(groupId) : 'All groups'}</h1>
+              {systemScope && <span className="scope-tag">Read-only roster</span>}
+            </div>
+            {roster.data && <div className="scope-summary">
+              <span className="stat-chip">
+                <strong>{visible.length}</strong> {visible.length === 1 ? 'session' : 'sessions'}
+              </span>
+              <span className={`stat-chip ${online > 0 ? 'online-chip' : ''}`}>
+                {online > 0 && <span className="online-pip" aria-hidden="true" />}
+                <strong>{online}</strong> online
+              </span>
+              {groupId === undefined && (
+                <span className="stat-chip">
+                  <strong>{businessGroups.length}</strong> {businessGroups.length === 1 ? 'group' : 'groups'}
+                </span>
+              )}
+            </div>}
           </div>
           {!systemScope && <button type="button" className="button primary" disabled={submitting || !roster.data} onClick={() => openGroupDialog('create')}>
             <span className="plus" aria-hidden="true">+</span> New group
@@ -219,13 +328,22 @@ export function Dashboard() {
         <div className="panels">
           <section className="panel" aria-labelledby="roster-heading">
             <header className="panel-heading">
-              <h2 id="roster-heading" ref={rosterHeading} tabIndex={-1}>Sessions</h2>
+              <div className="panel-title">
+                <h2 id="roster-heading" ref={rosterHeading} tabIndex={-1}>Sessions</h2>
+                {roster.data && <span className="panel-count">{displayed.length}</span>}
+              </div>
+              {visible.length > 0 && (
+                <div className="segmented" role="group" aria-label="Filter sessions">
+                  <button type="button" aria-pressed={!onlineOnly} onClick={() => setOnlineOnly(false)}>All ({visible.length})</button>
+                  <button type="button" aria-pressed={onlineOnly} onClick={() => setOnlineOnly(true)}>Online ({online})</button>
+                </div>
+              )}
             </header>
             {!systemScope && selectedIds.length > 0 && (
               <div className="roster-actions">
                 <div className="selection-summary" role="status">
                   <strong>{selectedIds.length} selected</strong>
-                  {selectedVisible < selectedIds.length && <span>{selectedIds.length - selectedVisible} outside this group</span>}
+                  {selectedVisible < selectedIds.length && <span>{selectedIds.length - selectedVisible} outside this view</span>}
                 </div>
                 <button type="button" className="text-button" disabled={submitting} onClick={() => setSelection(new Set())}>Clear</button>
                 <button type="button" className="button quiet" disabled={submitting} onClick={() => openGroupDialog('add')}>{groupActionLabels.add.title}</button>
@@ -233,7 +351,7 @@ export function Dashboard() {
               </div>
             )}
             {confirmation && <p className="feedback success" role="status">{confirmation}</p>}
-            {visible.length ? (
+            {displayed.length ? (
               <div className="roster-table" role="region" aria-labelledby="roster-heading" tabIndex={0}>
                 <table>
                   <thead>
@@ -251,7 +369,7 @@ export function Dashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {visible.map(session => (
+                    {displayed.map(session => (
                       <SessionRow key={session.id} session={session} groupNames={groupNames} showSelection={!systemScope}
                         selected={!systemScope && selection.has(session.id)} disabled={submitting || (!selection.has(session.id) && selectionFull)}
                         onToggle={toggleSession} />
@@ -262,8 +380,12 @@ export function Dashboard() {
             ) : roster.data ? (
               <div className="empty-state">
                 <span className="empty-icon session-icon" aria-hidden="true" />
-                <p>{groupId ? 'No sessions in this group' : 'No sessions have joined'}</p>
-                {!systemScope && <p>{groupId ? 'Select sessions in another group and add them here.' : 'Join Intercom from a coding session to see it here.'}</p>}
+                <p>{onlineOnly && visible.length ? 'No online sessions right now' : groupId ? 'No sessions in this group' : 'No sessions have joined'}</p>
+                {onlineOnly && visible.length ? (
+                  <button type="button" className="text-button" onClick={() => setOnlineOnly(false)}>Show all {visible.length} sessions</button>
+                ) : !systemScope && (
+                  <p>{groupId ? 'Select sessions in another group and add them here.' : 'Join Intercom from a coding session to see it here.'}</p>
+                )}
               </div>
             ) : roster.loading && <p className="empty-state" role="status">Loading roster…</p>}
             {!systemScope && selectionFull && <p className="feedback">Selection limit reached ({selectionLimit} sessions).</p>}
@@ -273,7 +395,11 @@ export function Dashboard() {
         </div>
       </main>
       <dialog ref={dialog} className="group-dialog" aria-labelledby="group-dialog-title"
-        onClose={() => setGroupDialog(null)} onCancel={event => { if (submitting) event.preventDefault(); }}>
+        onClose={() => setGroupDialog(null)}
+        onCancel={event => {
+          event.preventDefault();
+          if (!submitting) void closeDialogAnimated(dialog.current);
+        }}>
         {groupDialog && (
           <form method="post" aria-labelledby="group-dialog-title" onSubmit={submitGroup}>
             <h1 id="group-dialog-title">{groupActionLabels[groupDialog].title}</h1>
@@ -286,6 +412,7 @@ export function Dashboard() {
               <div className="field-label">
                 <label htmlFor="group-name">Group name</label>
                 <input id="group-name" name="name" autoFocus maxLength={100} required pattern=".*\S.*" title="Enter a group name"
+                  placeholder="e.g. review-squad"
                   value={groupName} readOnly={submitting} onChange={event => setGroupName(event.target.value)} />
               </div>
             ) : (
@@ -301,7 +428,7 @@ export function Dashboard() {
             {groupError && <p className="feedback error" role="alert">{groupError}</p>}
             {submitting && <p className="dialog-context" role="status">Saving group membership…</p>}
             <div className="dialog-actions">
-              <button type="button" className="button quiet" disabled={submitting} onClick={() => dialog.current?.close()}>Cancel</button>
+              <button type="button" className="button quiet" disabled={submitting} onClick={() => void closeDialogAnimated(dialog.current)}>Cancel</button>
               <button type="submit" className="button primary" disabled={submitting || (groupDialog !== 'create' && !selectedIds.length)}>
                 {groupDialog === 'create' && selectedIds.length ? 'Create and add' : groupActionLabels[groupDialog].submit}
               </button>
@@ -324,23 +451,30 @@ interface SessionRowProps {
 
 function SessionRow({ session, groupNames, showSelection, selected, disabled, onToggle }: SessionRowProps) {
   return (
-    <tr data-selected={selected}>
+    <tr data-selected={selected} data-online={session.online}>
       {showSelection && <td className="selection-cell">
         {session.adapterKind !== 'service' && <label className="check-target"><input type="checkbox" aria-label={`Select ${session.name}`} checked={selected} disabled={disabled} onChange={() => onToggle(session.id)} /></label>}
       </td>}
       <th scope="row">
         <div className="session-cell">
-          <span className="terminal-mark"><SessionIcon kind={session.adapterKind} /></span>
+          <span className="terminal-mark" data-cli={session.adapterKind}><SessionIcon kind={session.adapterKind} /></span>
           <div className="session-identity">
             <span className="session-name" title={session.nativeSessionId}>{session.name}</span>
             <span className="session-meta">
-              <span>{cliNames[session.adapterKind]}</span>
+              <span className="cli-tag">{cliNames[session.adapterKind]}</span>
               {session.cwd && <span className="session-path" title={session.cwd}>{session.cwd}</span>}
             </span>
           </div>
         </div>
       </th>
-      <td className="group-name">{session.groupIds.map(id => groupNames.get(id) ?? id).join(', ')}</td>
+      <td>
+        <div className="group-chips">
+          {session.groupIds.map(id => {
+            const label = groupNames.get(id) ?? id;
+            return <span className="group-chip" key={id} title={label}>{label}</span>;
+          })}
+        </div>
+      </td>
       <td><span className={`presence ${session.online ? 'online' : ''}`}>{session.online ? 'Online' : 'Offline'}</span></td>
     </tr>
   );
