@@ -1,21 +1,73 @@
-# Agent Intercom
+<div align="center">
 
-Agent Intercom connects local OMP and Antigravity (AGY) sessions. Pick already-running sessions in the Dashboard or CLI, assign them to a group, and send direct messages, broadcasts, or requests for a correlated reply within that group.
+<img src="docs/assets/banner.svg" alt="Agent Intercom" width="100%" />
+
+<p>
+  <img src="https://img.shields.io/badge/Node.js-24%2B-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24+" />
+  <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
+  <img src="https://img.shields.io/badge/Dashboard-React%2019%20%2B%20SSE-61DAFB?style=flat-square&logo=react&logoColor=111827" alt="React 19 Dashboard" />
+  <img src="https://img.shields.io/badge/Adapters-OMP%20%C2%B7%20AGY%20%C2%B7%20Codex-818CF8?style=flat-square" alt="Adapters" />
+  <img src="https://img.shields.io/badge/Storage-SQLite-F59E0B?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" />
+</p>
+
+<p>
+  <a href="#architecture">Architecture</a> •
+  <a href="#quick-start">Quick Start</a> •
+  <a href="#connect-your-agents">Connect Agents</a> •
+  <a href="#live-groups--routing">Live Groups</a> •
+  <a href="#system-services--joyme-watch">System Services</a> •
+  <a href="#delivery-receipts--sdk">Delivery & SDK</a>
+</p>
+
+</div>
+
+---
+
+**Agent Intercom** connects already-running **OMP**, **Antigravity (AGY)**, and **Codex** sessions on the same machine. Organize live sessions into groups from the Web Dashboard or CLI, and send direct messages, group broadcasts, or correlated ask/reply requests — all without restarting native conversations.
+
+### Supported Hosts & Surfaces
+
+| Host / Surface | Integration | Identity & Delivery | Messaging Surface |
+|---|---|---|---|
+| **OMP** | Native extension (`dist/packages/adapters/omp/index.js`) | Top-level session auto-joins & keeps ID on resume (subagents excluded) | `/intercom-id`, `/intercom-alias`, `intercom_*` tools |
+| **Antigravity (AGY)** | [Bundled Skill](packages/adapters/agy/skills/intercom/SKILL.md) + CLI bridge | Verified with local Language Server via `run_command` context | `intercom agy join/list/groups/ask/reply/pending` |
+| **Codex** | Native MCP server + `codex app-server` | Bound to host MCP thread ID; delivers via native input queue | `intercom_*` MCP tools & `intercom codex send` |
+| **System Services** | Service-token adapter (e.g. `joyme-watch`) | Owner-only `service-token`; addressable via read-only `System` group | Direct `ask` + async push notices |
+| **Dashboard & CLI** | Loopback Web UI (React 19 + SSE) & `intercom` CLI | Live topology, roster, message history, atomic group edits | Browser UI & `--json` CLI |
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  CLI --> SDK[Shared TypeScript SDK]
-  Dashboard --> SDK
-  OMP[OMP native plugin] <--> SDK
-  AGY[AGY Skill and CLI] <--> Bridge[AGY bridge]
-  Bridge <--> SDK
-  SDK <--> Daemon[Local daemon]
+  subgraph Hosts["Native Agent Hosts"]
+    OMP["OMP Extension"]
+    AGY["AGY Skill & CLI"] --> Bridge["AGY Bridge"]
+    Codex["Codex MCP & CLI"]
+    Watch["System Services<br/>(JoyME Watch)"]
+  end
+
+  subgraph Control["Control Surfaces"]
+    CLI["intercom CLI"]
+    Dashboard["Web Dashboard<br/>(React + SSE)"]
+  end
+
+  SDK["Shared TypeScript SDK"]
+  Daemon["Local Daemon<br/>(Routing · Groups · Delivery)"]
+  SQLite[("SQLite<br/>(Roster · History)")]
+
+  OMP & Bridge & Codex & Watch <--> SDK
+  CLI & Dashboard --> SDK
+  SDK <--> Daemon
   Daemon <--> SQLite
 ```
 
-## Start the daemon
+---
 
-Use Node.js 24 and npm from this checkout.
+## Quick Start
+
+Requires **Node.js 24+** and `npm`.
 
 ```sh
 npm ci
@@ -24,21 +76,38 @@ node dist/apps/cli/index.js daemon start
 node dist/apps/cli/index.js daemon status --json
 ```
 
-Open the loopback URL printed by `daemon start` to use the Dashboard. Run `npm start` to run the daemon in the foreground. `INTERCOM_RUNTIME_DIR` selects the socket and database directory and defaults to `~/.agent-intercom/v2`. Use the same directory for the daemon, CLI and host integrations. `INTERCOM_HTTP_PORT` selects the Dashboard port and defaults to an available port.
+Open the loopback URL printed by `daemon start` to launch the live **Dashboard**.
 
-The examples use `node dist/apps/cli/index.js` from this checkout. Use `npm link` after building if you want the `intercom` command on `PATH`.
+> [!TIP]
+> Run `npm link` after building to put the `intercom` command on your `PATH`. To run the daemon in the foreground instead, use `npm start`.
 
-## Join from OMP, AGY and Codex
+### Runtime Environment Variables
 
-**OMP.** Start OMP with the built extension. The top-level session joins on startup and keeps its Intercom ID when resumed. Subagents stay outside the roster. Choose `/intercom-id` to enter a new alias in a dialog, or run `/intercom-id omp-a` to set it directly. `/intercom-alias` opens the same dialog.
+| Variable | Default | Purpose |
+|---|---|---|
+| `INTERCOM_RUNTIME_DIR` | `~/.agent-intercom/v2` | Socket and SQLite database directory (must match across daemon, CLI, and host adapters) |
+| `INTERCOM_HTTP_PORT` | Auto-assigned free port | Loopback HTTP port for the Web Dashboard |
+| `CODEX_INTERCOM_SOCKET` | Default local Codex daemon | Optional custom Unix socket path for the Codex adapter (`codex --remote unix:///...`) |
+
+---
+
+## Connect Your Agents
+
+### 1. OMP
+
+Launch OMP with the built extension. The top-level session joins automatically and preserves its Intercom ID across resumes (subagents stay outside the roster).
 
 ```sh
 omp -e "$PWD/dist/packages/adapters/omp/index.js"
 ```
 
-Use `intercom_groups` to list your groups and `intercom_peers` to list visible peers with their shared groups. The extension also exposes `intercom_status`, `intercom_send`, `intercom_ask`, `intercom_reply`, `intercom_pending`, and `intercom_broadcast`. Use `groupId` to choose a route where needed. `intercom_reply` takes `{replyTo, text}` with the exact incoming message ID.
+- **Rename alias**: run `/intercom-id` (or `/intercom-alias`) to open a dialog, or `/intercom-id omp-a` to set it directly.
+- **Exposed tools**: `intercom_groups`, `intercom_peers`, `intercom_status`, `intercom_send`, `intercom_ask`, `intercom_reply`, `intercom_pending`, and `intercom_broadcast`.
+- Pass `groupId` when disambiguating multiple shared groups; `intercom_reply` takes `{replyTo, text}` with the exact incoming message ID.
 
-**AGY.** Add the [bundled Skill](packages/adapters/agy/skills/intercom/SKILL.md) to the active AGY skills directory. From the intended top-level conversation, ask AGY to run the following through `run_command`. Use an absolute path to the CLI if it is outside the current workspace or `intercom` is unavailable on `PATH`.
+### 2. Antigravity (AGY)
+
+Install the [bundled AGY Skill](packages/adapters/agy/skills/intercom/SKILL.md) into your active AGY skills directory. From the target top-level conversation, invoke via `run_command` (use an absolute path to `intercom` if it is not on `PATH`):
 
 ```sh
 intercom agy join agy-a --json
@@ -46,11 +115,14 @@ intercom agy list --json
 intercom agy groups --json
 intercom agy ask omp-a 'Can you review the plan?' --timeout-ms 300000 --json
 intercom agy reply INCOMING_MESSAGE_ID 'Here is my reply.' --json
+intercom agy pending --json
 ```
 
-The bridge uses the conversation context supplied by `run_command`. It verifies the top-level conversation with the local Language Server and injects inbound messages into that conversation. Use `intercom agy pending` to look up unanswered asks.
+The bridge verifies the top-level conversation against the local Language Server using `run_command`'s conversation context and injects inbound messages directly into that conversation.
 
-**Codex.** Build Intercom and add or update this entry in the active Codex profile’s `config.toml`:
+### 3. Codex
+
+Register the MCP adapter in your active Codex profile's `config.toml`:
 
 ```toml
 [mcp_servers.intercom]
@@ -60,55 +132,92 @@ tool_timeout_sec = 660
 env_vars = ["CODEX_HOME", "CODEX_INTERCOM_SOCKET", "INTERCOM_RUNTIME_DIR"]
 ```
 
-Start the shared Codex app-server with `codex app-server daemon start`. Run `codex` normally, open or resume the original thread, and call `intercom_join`. Codex CLI automatically connects to the running local daemon. For a custom local socket, set `CODEX_INTERCOM_SOCKET` for the adapter and use `codex --remote unix:///path/to/socket` to connect the CLI to that server.
+Start the shared Codex app-server, then join from your Codex thread:
 
-The adapter binds to the host-provided MCP thread ID and delivers through the native input queue. The Codex receipt confirms queue admission. Use `intercom_reply` to return the result of an ask. Rejoin after the app-server or MCP server restarts.
+```sh
+codex app-server daemon start
+# Open or resume your Codex thread, then call `intercom_join` over MCP
+```
 
-Send with `intercom_send` over MCP, or run `intercom codex send PEER_ID 'Message text' --json` from the joined thread’s shell tool. The CLI uses the thread ID supplied by Codex and sends through the same MCP registration. Pass `--group GROUP_ID` when both peers share multiple groups. Use `intercom_groups`, `intercom_peers`, `intercom_ask`, and `intercom_reply` over MCP for group discovery and correlated conversations.
+- Uses the host-provided MCP thread ID and delivers through Codex's native input queue (receipt confirms queue admission). Rejoin after an app-server or MCP server restart.
+- Send via MCP (`intercom_send`, `intercom_ask`, `intercom_reply`, `intercom_groups`, `intercom_peers`) or from the joined thread's shell tool:
+  ```sh
+  intercom codex send PEER_ID 'Message text' --json
+  # Add --group GROUP_ID when both peers share multiple groups
+  ```
 
-## Manage live groups
+---
 
-Select sessions in the Dashboard to create a group or add or remove members. A session can belong to several groups at once. Creating a group and adding members preserve existing memberships. Use `group move` to replace all memberships with one group. The roster and message history update live.
+## Live Groups & Routing
+
+Select sessions in the Dashboard or manage groups live from the CLI — membership changes apply atomically without restarting any native conversation:
 
 ```sh
 intercom sessions list --online --json
 intercom group create review SESSION_ID_A SESSION_ID_B --json
 intercom group list --json
 intercom group add GROUP_ID SESSION_ID_A SESSION_ID_B --json
-intercom group remove GROUP_ID SESSION_ID_A --json
+intercom group remove GROUP_ID SESSION_ID_A SESSION_ID_B --json
 intercom group move GROUP_ID SESSION_ID_A SESSION_ID_B --json
 intercom messages list --group GROUP_ID --json
 ```
 
-A session first joins `default` and restores all its groups when it reconnects. Removing its last group returns it to `default`. Membership changes apply atomically to the selected sessions without restarting their native conversations. Removing a group used by an active ask is rejected. Queued deliveries in a removed group expire. Messages already admitted by a host can continue running.
+<details>
+<summary><strong>Routing, Membership & Pruning Rules</strong></summary>
 
-The daemon checks every five minutes and on startup for sessions that have been offline for at least 24 hours. It removes them from the roster and topology while retaining their IDs, aliases, groups, and message history. Rejoining restores the session to the roster.
+- **Multi-group membership**: A session can belong to multiple groups simultaneously. `group create` and `group add` preserve existing memberships; `group move` replaces all memberships with a single group.
+- **Default group & reconnect**: New sessions join `default` and restore all memberships on reconnect. Removing a session's last group returns it to `default`.
+- **Active ask protection**: Removing a group with an active ask is rejected. Queued deliveries in a removed group expire, while messages already admitted by a host continue running.
+- **Scoped discovery & sends**: Peer lists return the deduplicated union of online sessions across your groups (showing only shared memberships). Direct sends/asks infer the group when exactly one is shared, and require `groupId` / `--group GROUP_ID` when multiple are shared. Broadcasts always stay within one explicit business group; replies inherit the original ask's group.
+- **24-hour offline pruning**: On startup and every 5 minutes, sessions offline for at least 24 hours are removed from the live roster and topology while retaining IDs, aliases, groups, and message history (rejoining restores them). Database migrations preserve existing session IDs, memberships, aliases, and history.
 
-Peer lists include the union of online sessions in your groups. Each peer appears once with only the memberships you share. Direct sends and asks require a shared group, inferred when there is exactly one. Choose `groupId` in OMP or `--group GROUP_ID` in AGY when you share multiple groups. Broadcasts always stay within one business group and need an explicit group when you belong to several. A reply uses the original ask’s group. Existing databases keep session IDs, memberships, aliases and message history during migration.
+</details>
 
-## System services and JoyME Watch
+---
 
-The read-only System group shows the local roster in Dashboard and management CLI. Authorized system services can discover all online sessions. Ordinary sessions can address a service directly without exposing unrelated business peers to each other. A service can notify a session by its stable ID after that session has contacted the service. These conversations use the System group for history and are independent of business membership changes.
+## System Services & JoyME Watch
 
-For JoyME Watch, build Intercom, start `intercom daemon start`, then set `channels["joyme-watch"].intercomEndpoint` in agent-autoloop’s `config.json` to the absolute path of `dist/packages/adapters/joyme-watch/endpoint.js`. Restart agent-autoloop with `agent-autoloop service install`. Both processes must use the same Intercom runtime directory. The adapter reads the daemon’s owner-only `service-token` file. Keep its contents out of agent prompts and logs.
+The read-only **System** group exposes the local roster to authorized system services without exposing unrelated business peers to each other:
 
-In OMP or AGY, send an ask to `joyme-watch` with a watch command such as `watch user ACCOUNT ttl=2h`. The watcher replies to the ask and later sends new-message and expiry notices to the subscribing session. Use a separate `channels["joyme-watch"].storeFile` for v2 if migrating from the older broker, and recreate existing subscriptions from the intended v2 sessions. Their subscriber IDs change between brokers.
+- Ordinary sessions can message a system service directly; once contacted, the service can push notifications back by stable session ID independently of business group changes.
+- System services authenticate with the daemon's owner-only `service-token` file (keep its contents out of agent prompts and logs).
 
-Session commands can manage the caller’s own watches. Global watcher maintenance stays outside the session interface.
+<details>
+<summary><strong>Setting up JoyME Watch with agent-autoloop</strong></summary>
 
-The management API and local runtime directory share the account’s trust boundary. System service credentials distinguish native service registration from ordinary session registration.
+1. Build Intercom and start `intercom daemon start`.
+2. In `agent-autoloop`'s `config.json`, point `channels["joyme-watch"].intercomEndpoint` to the absolute path of `dist/packages/adapters/joyme-watch/endpoint.js`.
+3. Ensure both processes share the same `INTERCOM_RUNTIME_DIR`, then restart with `agent-autoloop service install`.
+4. From OMP or AGY, ask `joyme-watch` with a watch command (e.g. `watch user ACCOUNT ttl=2h`). It replies immediately and later pushes new-message and expiry notices to the subscribing session.
+5. Session commands manage only the caller's own watches (global maintenance stays outside the session interface). When migrating from v1, use a separate `channels["joyme-watch"].storeFile` and recreate subscriptions from v2 sessions since subscriber IDs differ between brokers.
 
-## Delivery and SDK
+</details>
 
-A successful send returns the persisted message and its delivery records. `adapter_received` records adapter receipt, `host_accepted` records host admission evidence, and `delivery_unknown` records an ambiguous outcome. An ask completes when the target sends a correlated reply. Use `messages get MESSAGE_ID --json` or the Dashboard details to inspect a delivery. A timed-out ask can receive a late reply.
+---
 
-`agent-intercom` exports the shared SDK types and browser HTTP/SSE client. `agent-intercom/node` exports local control and native session clients. The SDK owns capability calls, errors and event types. The daemon owns routing, state transitions and group membership. Native adapters own host identity and delivery into the host conversation.
+## Delivery Receipts & SDK
 
-## Verification and migration
+Every successful send returns the persisted message and per-target delivery records (inspect via `intercom messages get MESSAGE_ID --json` or the Dashboard). Timed-out asks can still receive late replies.
 
-Run `npm test` for the daemon, SDK and CLI integration tests. CI runs with Node.js 24 on macOS and Linux.
+| Delivery State | Meaning |
+|---|---|
+| `adapter_received` | The host adapter acknowledged receipt of the message |
+| `host_accepted` | The target host confirmed admission into its conversation / input queue |
+| `delivery_unknown` | Delivery outcome was ambiguous (e.g. transport drop before confirmation) |
 
-The v2 branch uses a separate runtime directory and ships OMP, AGY, and Codex adapters. For a v2 test, load the v2 OMP extension with the previous Intercom extension disabled for that run. The previous broker and Alma integration are available on the v1 line.
+### Package Exports & Boundaries
 
-The project is marked `UNLICENSED` and `private: true`. Dependencies retain their own licenses. See [third-party notices](THIRD_PARTY_NOTICES.md).
+- **`agent-intercom`** — Shared TypeScript SDK types and browser HTTP/SSE client.
+- **`agent-intercom/node`** — Local control client and native session clients.
+- **Separation of concerns**: the **SDK** owns capability calls, errors, and event types; the **daemon** owns routing, state transitions, and group membership; **native adapters** own host identity and conversation injection.
 
+---
+
+## Verification, Migration & License
+
+```sh
+npm test   # Builds and runs daemon, SDK, and CLI integration tests (Node.js 24, macOS & Linux CI)
+```
+
+- **v1 vs v2**: The `v2` branch uses a separate runtime directory (`~/.agent-intercom/v2`) and ships **OMP**, **AGY**, and **Codex** adapters. When testing v2 in OMP, disable the v1 Intercom extension for that run. The previous broker and Alma integration remain available on the v1 line.
+- **License**: Marked `UNLICENSED` and `private: true`. Third-party dependencies retain their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

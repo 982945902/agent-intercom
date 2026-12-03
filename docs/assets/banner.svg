@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="300" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090D16"/>
+      <stop offset="50%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0D1424"/>
+    </linearGradient>
+    <radialGradient id="hubGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(948 150) scale(240 190)">
+      <stop offset="0%" stop-color="#34D399" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#60A5FA" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090D16" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="leftGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(150 60) scale(260 160)">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#94A3B8" fill-opacity="0.13"/>
+    </pattern>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1199" height="299" rx="20" fill="url(#bg)" stroke="#1F2937"/>
+  <rect x="1" y="1" width="1198" height="298" rx="19" fill="url(#dots)"/>
+  <rect x="1" y="1" width="1198" height="298" rx="19" fill="url(#hubGlow)"/>
+  <rect x="1" y="1" width="1198" height="298" rx="19" fill="url(#leftGlow)"/>
+
+  <!-- Left: Brand Identity -->
+  <g transform="translate(68, 62)">
+    <rect x="0" y="0" width="214" height="28" rx="14" fill="#102421" stroke="#34D399" stroke-opacity="0.45"/>
+    <circle cx="16" cy="14" r="4" fill="#34D399"/>
+    <text x="29" y="18.5" fill="#A7F3D0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.08em">LOCAL AGENT MESH · V2</text>
+
+    <text x="0" y="84" fill="#F9FAFB" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="52" font-weight="800" letter-spacing="-0.025em">Agent Intercom</text>
+
+    <text x="2" y="122" fill="#9CA3AF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="17" font-weight="400">Same-machine messaging, live groups, and correlated replies for coding agents.</text>
+
+    <!-- Chips -->
+    <g transform="translate(0, 148)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12">
+      <rect x="0" y="0" width="70" height="28" rx="8" fill="#141F30" stroke="#2B3B55"/>
+      <circle cx="16" cy="14" r="3.5" fill="#34D399"/>
+      <text x="27" y="18" fill="#E5E7EB">OMP</text>
+
+      <rect x="82" y="0" width="70" height="28" rx="8" fill="#141F30" stroke="#2B3B55"/>
+      <circle cx="98" cy="14" r="3.5" fill="#60A5FA"/>
+      <text x="109" y="18" fill="#E5E7EB">AGY</text>
+
+      <rect x="164" y="0" width="84" height="28" rx="8" fill="#141F30" stroke="#2B3B55"/>
+      <circle cx="180" cy="14" r="3.5" fill="#A78BFA"/>
+      <text x="191" y="18" fill="#E5E7EB">Codex</text>
+
+      <rect x="260" y="0" width="126" height="28" rx="8" fill="#141F30" stroke="#2B3B55"/>
+      <circle cx="276" cy="14" r="3.5" fill="#FBBF24"/>
+      <text x="287" y="18" fill="#E5E7EB">Live Groups</text>
+
+      <rect x="398" y="0" width="104" height="28" rx="8" fill="#141F30" stroke="#2B3B55"/>
+      <text x="450" y="18" text-anchor="middle" fill="#CBD5E1">Node.js 24</text>
+    </g>
+  </g>
+
+  <!-- Right: Live Mesh Topology -->
+  <g transform="translate(745, 28)">
+    <!-- Outer orbit ring -->
+    <circle cx="204" cy="122" r="96" stroke="#334155" stroke-width="1" stroke-dasharray="4 6"/>
+
+    <!-- Signal edges -->
+    <line x1="204" y1="122" x2="96" y2="56" stroke="#34D399" stroke-width="2" stroke-opacity="0.75"/>
+    <line x1="204" y1="122" x2="318" y2="56" stroke="#60A5FA" stroke-width="2" stroke-opacity="0.75"/>
+    <line x1="204" y1="122" x2="96" y2="188" stroke="#A78BFA" stroke-width="2" stroke-opacity="0.75"/>
+    <line x1="204" y1="122" x2="318" y2="188" stroke="#FBBF24" stroke-width="2" stroke-opacity="0.75"/>
+
+    <!-- Peer-to-peer group arcs -->
+    <path d="M96 56 Q204 16 318 56" stroke="#34D399" stroke-width="1.2" stroke-opacity="0.35" stroke-dasharray="3 4" fill="none"/>
+    <path d="M96 188 Q204 228 318 188" stroke="#A78BFA" stroke-width="1.2" stroke-opacity="0.35" stroke-dasharray="3 4" fill="none"/>
+
+    <!-- Node: OMP -->
+    <g transform="translate(44, 34)">
+      <rect width="104" height="44" rx="12" fill="#0F2421" stroke="#34D399" stroke-opacity="0.7"/>
+      <circle cx="18" cy="22" r="4.5" fill="#34D399"/>
+      <text x="32" y="26.5" fill="#ECFDF5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">OMP</text>
+    </g>
+
+    <!-- Node: AGY -->
+    <g transform="translate(266, 34)">
+      <rect width="104" height="44" rx="12" fill="#101F38" stroke="#60A5FA" stroke-opacity="0.7"/>
+      <circle cx="18" cy="22" r="4.5" fill="#60A5FA"/>
+      <text x="32" y="26.5" fill="#EFF6FF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">AGY</text>
+    </g>
+
+    <!-- Node: Codex -->
+    <g transform="translate(44, 166)">
+      <rect width="104" height="44" rx="12" fill="#1D1633" stroke="#A78BFA" stroke-opacity="0.7"/>
+      <circle cx="18" cy="22" r="4.5" fill="#A78BFA"/>
+      <text x="32" y="26.5" fill="#F5F3FF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">Codex</text>
+    </g>
+
+    <!-- Node: Dashboard -->
+    <g transform="translate(266, 166)">
+      <rect width="104" height="44" rx="12" fill="#272011" stroke="#FBBF24" stroke-opacity="0.65"/>
+      <circle cx="18" cy="22" r="4.5" fill="#FBBF24"/>
+      <text x="30" y="26.5" fill="#FFFBEB" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">Web UI</text>
+    </g>
+
+    <!-- Center Hub: Local Daemon -->
+    <g transform="translate(154, 86)">
+      <rect width="100" height="72" rx="16" fill="#0D1729" stroke="#38BDF8" stroke-width="1.6" stroke-opacity="0.85"/>
+      <text x="50" y="32" text-anchor="middle" fill="#F8FAFC" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">Daemon</text>
+      <text x="50" y="52" text-anchor="middle" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">SQLite · SSE</text>
+    </g>
+  </g>
+</svg>
