@@ -8,9 +8,8 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { ensureBroker, IntercomClient } from '../dist/packages/adapters/joyme-watch/endpoint.js';
 import intercomExtension from '../dist/packages/adapters/omp/index.js';
-import { createLocalControlSdk, openLocalSession } from '../dist/packages/sdk/node.js';
+import { createLocalControlSdk, openLocalSession, readServiceToken } from '../dist/packages/sdk/node.js';
 
 const daemon = fileURLToPath(new URL('../dist/apps/daemon/index.js', import.meta.url));
 const cli = fileURLToPath(new URL('../dist/apps/cli/index.js', import.meta.url));
@@ -179,63 +178,66 @@ test('coordination membership preserves business groups and restricts message ro
   }
 });
 
-test('JoyME Watch can reply and notify its subscriber across group changes', { timeout: 10000 }, async () => {
+test('an external service can reply and notify prior callers across group changes and reconnect', { timeout: 10000 }, async () => {
   const directory = await mkdtemp('/tmp/intercom-test-');
-  const previous = process.env.INTERCOM_RUNTIME_DIR;
-  process.env.INTERCOM_RUNTIME_DIR = directory;
-  const watcher = new IntercomClient();
-  const identity = { adapterKind: 'service', hostInstanceId: 'local', nativeSessionId: 'joyme-watch' };
+  const identity = { adapterKind: 'service', hostInstanceId: 'external', nativeSessionId: 'notifier', name: 'notifier' };
   const connections = [];
+  const requests = [];
   let server;
+  async function receive({ message, delivery }, sdk) {
+    const receipt = { deliveryId: delivery.id, source: 'service' };
+    if (message.text === 'Rejected command') {
+      await sdk.receipt({ ...receipt, state: 'rejected', detail: 'Command rejected by service' });
+      return;
+    }
+    await sdk.receipt({ ...receipt, state: 'host_accepted' });
+    requests.push(message);
+  }
   try {
     server = await startDaemon(directory);
-    const control = createLocalControlSdk(directory);
-    await assert.rejects(openLocalSession(identity, async () => {}, { directory }), { code: 'SERVICE_UNAUTHORIZED' });
+    let control = createLocalControlSdk(directory);
+    await assert.rejects(openLocalSession(identity, receive, { directory }), { code: 'SERVICE_UNAUTHORIZED' });
     const inbox = [];
     const subscriber = await connect(directory, 'omp', 'subscriber', inbox);
+    connections.push(subscriber);
     const unrelated = await connect(directory, 'agy', 'unrelated', []);
-    connections.push(subscriber, unrelated);
+    connections.push(unrelated);
+    const service = await openLocalSession(identity, receive, { directory, serviceToken: readServiceToken(directory) });
+    connections.push(service);
     const subscriberId = (await subscriber.sdk.sessionStatus()).id;
     const otherId = (await unrelated.sdk.sessionStatus()).id;
-    await ensureBroker();
-    await watcher.connect({ cwd: directory });
-    assert.deepEqual(new Set((await watcher.listSessions()).map(peer => peer.id)), new Set([subscriberId, otherId]));
+    const serviceId = (await service.sdk.sessionStatus()).id;
+    assert.deepEqual(new Set((await service.sdk.listPeers()).map(peer => peer.id)), new Set([subscriberId, otherId]));
     const system = (await control.listGroups()).find(group => group.id === 'system');
     assert.equal(system.members.length, 3);
     await assert.rejects(control.addGroupMembers({ groupId: system.id, sessionIds: [subscriberId] }), { code: 'SYSTEM_GROUP_READ_ONLY' });
-    assert.equal((await watcher.send(otherId, { text: 'No subscription' })).delivered, false);
+    await assert.rejects(service.sdk.send({ to: otherId, text: 'No prior contact' }), { code: 'CROSS_GROUP' });
     await assert.rejects(subscriber.sdk.broadcast({ groupId: system.id, text: 'No global broadcast' }), { code: 'CROSS_GROUP' });
 
-    const subscribed = once(watcher, 'message');
-    watcher.on('message', (_, message) => watcher.sendMessageReceipt({ messageId: message.id, status: 'acknowledged', timestamp: Date.now() }));
-    const request = subscriber.sdk.ask({ to: 'joyme-watch', text: 'watch user fixture', timeoutMs: 3000 });
+    const request = subscriber.sdk.ask({ to: 'notifier', text: 'Start notifications', timeoutMs: 3000 });
     void request.catch(() => {});
-    const [from, command] = await subscribed;
-    assert.equal(from.id, subscriberId);
-    assert.equal(command.expectsReply, true);
+    const command = await eventually(() => requests.find(message => message.kind === 'ask'));
+    assert.equal(command.fromSessionId, subscriberId);
     const { group } = await control.createGroup({ name: 'New work', sessionIds: [] });
     await control.moveGroup({ groupId: group.id, sessionIds: [subscriberId] });
-    assert.equal((await watcher.send(from.id, { text: 'Subscribed', replyTo: command.id })).delivered, true);
-    assert.equal((await request).reply.text, 'Subscribed');
-    for (const text of ['list all', 'unwatch all global', JSON.stringify({ action: 'renew', watch_id: `${otherId}::user:fixture` })]) {
-      await assert.rejects(subscriber.sdk.ask({ to: 'joyme-watch', text, timeoutMs: 3000 }), { code: 'HOST_REJECTED' });
-    }
-    const notification = await watcher.send(from.id, { text: 'New JoyME message' });
-    assert.equal(notification.delivered, true);
-    assert.equal(inbox.find(message => message.id === notification.id).groupIdAtAccept, system.id);
-    subscriber.close();
-    await eventually(async () => (await control.listSessions({ online: false })).some(session => session.id === subscriberId));
-    assert.equal((await watcher.send(from.id, { text: 'Subscriber offline' })).delivered, false);
-    const disconnected = once(watcher, 'disconnected');
+    await service.sdk.reply({ replyTo: command.id, text: 'Notifications started' });
+    assert.equal((await request).reply.text, 'Notifications started');
+    await assert.rejects(subscriber.sdk.ask({ to: serviceId, text: 'Rejected command', timeoutMs: 3000 }), { code: 'HOST_REJECTED' });
+
     await server.close();
     server = undefined;
-    await disconnected;
-    assert.equal(watcher.isConnected(), false);
+    server = await startDaemon(directory);
+    control = createLocalControlSdk(directory);
+    await eventually(async () => (await control.status()).onlineSessions === 3);
+    assert.equal((await service.sdk.sessionStatus()).id, serviceId);
+    const { message: notification } = await service.sdk.send({ to: subscriberId, text: 'Background notification' });
+    const received = await eventually(() => inbox.find(message => message.id === notification.id));
+    assert.equal(received.groupIdAtAccept, system.id);
+    subscriber.close();
+    await eventually(async () => (await control.listSessions({ online: false })).some(session => session.id === subscriberId));
+    await assert.rejects(service.sdk.send({ to: subscriberId, text: 'Subscriber offline' }), { code: 'PEER_OFFLINE' });
   } finally {
-    await watcher.disconnect();
     for (const connection of connections) connection.close();
-    if (previous === undefined) delete process.env.INTERCOM_RUNTIME_DIR;
-    else process.env.INTERCOM_RUNTIME_DIR = previous;
     await server?.close();
     await rm(directory, { recursive: true, force: true });
   }

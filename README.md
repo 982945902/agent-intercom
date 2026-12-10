@@ -15,7 +15,7 @@
   <a href="#quick-start">Quick Start</a> •
   <a href="#connect-your-agents">Connect Agents</a> •
   <a href="#live-groups--routing">Live Groups</a> •
-  <a href="#system-services--joyme-watch">System Services</a> •
+  <a href="#system-services">System Services</a> •
   <a href="#delivery-receipts--sdk">Delivery & SDK</a>
 </p>
 
@@ -32,7 +32,7 @@
 | **OMP** | Native extension (`dist/packages/adapters/omp/index.js`) | Top-level session auto-joins & keeps ID on resume (subagents excluded) | `/intercom-id`, `/intercom-alias`, `intercom_*` tools |
 | **Antigravity (AGY)** | [Bundled Skill](packages/adapters/agy/skills/intercom/SKILL.md) + CLI bridge | Verified with local Language Server via `run_command` context | `intercom agy join/list/groups/ask/reply/pending` |
 | **Codex** | Native MCP server + `codex app-server` | Bound to host MCP thread ID; delivers via native input queue | `intercom_*` MCP tools & `intercom codex send` |
-| **System Services** | Service-token adapter (e.g. `joyme-watch`) | Owner-only `service-token`; addressable via read-only `System` group | Direct `ask` + async push notices |
+| **System Services** | External process using the Node SDK | Owner-only `service-token`; addressable via read-only `System` group | Direct `ask` + async push notices |
 | **Dashboard & CLI** | Loopback Web UI (React 19 + SSE) & `intercom` CLI | Live topology, roster, message history, atomic group edits | Browser UI & `--json` CLI |
 
 ---
@@ -45,8 +45,8 @@ flowchart LR
     OMP["OMP Extension"]
     AGY["AGY Skill & CLI"] --> Bridge["AGY Bridge"]
     Codex["Codex MCP & CLI"]
-    Watch["System Services<br/>(JoyME Watch)"]
   end
+  Service["External System Services"]
 
   subgraph Control["Control Surfaces"]
     CLI["intercom CLI"]
@@ -57,7 +57,7 @@ flowchart LR
   Daemon["Local Daemon<br/>(Routing · Groups · Delivery)"]
   SQLite[("SQLite<br/>(Roster · History)")]
 
-  OMP & Bridge & Codex & Watch <--> SDK
+  OMP & Bridge & Codex & Service <--> SDK
   CLI & Dashboard --> SDK
   SDK <--> Daemon
   Daemon <--> SQLite
@@ -175,23 +175,34 @@ intercom messages list --group GROUP_ID --json
 
 ---
 
-## System Services & JoyME Watch
+## System Services
 
 The read-only **System** group exposes the local roster to authorized system services without exposing unrelated business peers to each other:
 
 - Ordinary sessions can message a system service directly; once contacted, the service can push notifications back by stable session ID independently of business group changes.
 - System services authenticate with the daemon's owner-only `service-token` file (keep its contents out of agent prompts and logs).
 
-<details>
-<summary><strong>Setting up JoyME Watch with agent-autoloop</strong></summary>
+An external service connects through `agent-intercom/node` and owns its commands, background work, and storage. Keep `hostInstanceId` and `nativeSessionId` stable across restarts to retain the service's session ID.
 
-1. Build Intercom and start `intercom daemon start`.
-2. In `agent-autoloop`'s `config.json`, point `channels["joyme-watch"].intercomEndpoint` to the absolute path of `dist/packages/adapters/joyme-watch/endpoint.js`.
-3. Ensure both processes share the same `INTERCOM_RUNTIME_DIR`, then restart with `agent-autoloop service install`.
-4. From OMP or AGY, ask `joyme-watch` with a watch command (e.g. `watch user ACCOUNT ttl=2h`). It replies immediately and later pushes new-message and expiry notices to the subscribing session.
-5. Session commands manage only the caller's own watches (global maintenance stays outside the session interface). When migrating from v1, use a separate `channels["joyme-watch"].storeFile` and recreate subscriptions from v2 sessions since subscriber IDs differ between brokers.
+```ts
+import { openLocalSession, readServiceToken } from 'agent-intercom/node';
 
-</details>
+const service = await openLocalSession(
+  { adapterKind: 'service', hostInstanceId: 'local', nativeSessionId: 'echo', name: 'Echo' },
+  async ({ delivery, message }, session) => {
+    if (message.kind === 'ask') {
+      await session.reply({ replyTo: message.id, text: message.text });
+    }
+    await session.receipt({ deliveryId: delivery.id, state: 'host_accepted', source: 'service' });
+  },
+  { serviceToken: readServiceToken() },
+);
+
+process.once('SIGINT', () => service.close());
+process.once('SIGTERM', () => service.close());
+```
+
+Use `service.sdk` to send background notifications to sessions that have contacted the service.
 
 ---
 
@@ -219,5 +230,5 @@ Every successful send returns the persisted message and per-target delivery reco
 npm test   # Builds and runs daemon, SDK, and CLI integration tests (Node.js 24, macOS & Linux CI)
 ```
 
-- **v1 vs v2**: The `v2` branch uses a separate runtime directory (`~/.agent-intercom/v2`) and ships **OMP**, **AGY**, and **Codex** adapters. When testing v2 in OMP, disable the v1 Intercom extension for that run. The previous broker and Alma integration remain available on the v1 line.
+- **v1 vs v2**: `main` ships v2 with a separate runtime directory (`~/.agent-intercom/v2`) and **OMP**, **AGY**, and **Codex** adapters. When starting OMP with v2, disable the v1 Intercom extension for that run. The previous broker and Alma integration are available on [archive/main-v1](https://github.com/982945902/agent-intercom/tree/archive/main-v1).
 - **License**: Marked `UNLICENSED` and `private: true`. Third-party dependencies retain their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
