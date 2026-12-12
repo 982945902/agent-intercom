@@ -20,6 +20,14 @@ export interface ControlSdk {
   removeGroupMembers(input: Input<'removeGroupMembers'>): Promise<Results['removeGroupMembers']>;
   listMessages(input?: Input<'listMessages'>): Promise<Results['listMessages']>;
   getMessage(input: Input<'getMessage'>, signal?: AbortSignal): Promise<Results['getMessage']>;
+  listTasks(input?: Input<'listTasks'>): Promise<Results['listTasks']>;
+  listWorkflows(input?: Input<'listWorkflows'>): Promise<Results['listWorkflows']>;
+  dispatchWorkflow(input: Input<'dispatchWorkflow'>): Promise<Results['dispatchWorkflow']>;
+  reassignWorkflowStep(input: Input<'reassignWorkflowStep'>): Promise<Results['reassignWorkflowStep']>;
+  reviewWorkflowStep(input: Input<'reviewWorkflowStep'>): Promise<Results['reviewWorkflowStep']>;
+  stopWorkflow(input: Input<'stopWorkflow'>): Promise<Results['stopWorkflow']>;
+  listWorkflowTemplates(input?: Input<'listWorkflowTemplates'>, signal?: AbortSignal): Promise<Results['listWorkflowTemplates']>;
+  listMemories(input?: Input<'listMemories'>): Promise<Results['listMemories']>;
   readEvents(input?: Input<'readEvents'>): Promise<EventsPage>;
   events(after: number | undefined, signal: AbortSignal): AsyncIterable<EventsPage>;
 }
@@ -37,6 +45,14 @@ export function createSdk(transport: Transport): ControlSdk {
     removeGroupMembers: input => call('removeGroupMembers', input),
     listMessages: (input: Input<'listMessages'> = {}) => call('listMessages', input),
     getMessage: (input, signal) => call('getMessage', input, signal),
+    listTasks: (input = {}) => call('listTasks', input),
+    listWorkflows: (input = {}) => call('listWorkflows', input),
+    dispatchWorkflow: input => call('dispatchWorkflow', input),
+    reassignWorkflowStep: input => call('reassignWorkflowStep', input),
+    reviewWorkflowStep: input => call('reviewWorkflowStep', input),
+    stopWorkflow: input => call('stopWorkflow', input),
+    listWorkflowTemplates: (input = {}, signal) => call('listWorkflowTemplates', input, signal),
+    listMemories: (input = {}) => call('listMemories', input),
     readEvents: (input: Input<'readEvents'> = {}) => call('readEvents', input),
     events: (after: number | undefined, signal: AbortSignal) => {
       if (!transport.events) throw new IntercomError('UNSUPPORTED', 'This transport cannot subscribe to events');
@@ -49,13 +65,34 @@ export interface SessionSdk {
   join(identity: NativeIdentity, serviceToken?: string, signal?: AbortSignal): Promise<Results['join']>;
   sessionStatus(): Promise<Results['sessionStatus']>;
   rename(input: Input<'rename'>): Promise<Results['rename']>;
-  listPeers(signal?: AbortSignal): Promise<Results['listPeers']>;
+  listPeers(signal?: AbortSignal, input?: Input<'listPeers'>): Promise<Results['listPeers']>;
   myGroups(): Promise<Results['myGroups']>;
   send(input: Input<'send'>, signal?: AbortSignal): Promise<Results['send']>;
   broadcast(input: Input<'broadcast'>): Promise<Results['broadcast']>;
   ask(input: Input<'ask'>, signal?: AbortSignal): Promise<Results['ask']>;
   reply(input: Input<'reply'>, signal?: AbortSignal): Promise<Results['reply']>;
   pending(): Promise<Results['pending']>;
+  history(input?: Input<'history'>, signal?: AbortSignal): Promise<Results['history']>;
+  inbox(input?: Input<'inbox'>, signal?: AbortSignal): Promise<Results['inbox']>;
+  markRead(input: Input<'markRead'>, signal?: AbortSignal): Promise<Results['markRead']>;
+  tasks(input?: Input<'tasks'>, signal?: AbortSignal): Promise<Results['tasks']>;
+  createTask(input: Input<'createTask'>, signal?: AbortSignal): Promise<Results['createTask']>;
+  updateTask(input: Input<'updateTask'>, signal?: AbortSignal): Promise<Results['updateTask']>;
+  taskArtifact(input: Input<'taskArtifact'>, signal?: AbortSignal): Promise<Results['taskArtifact']>;
+  workflows(input?: Input<'workflows'>, signal?: AbortSignal): Promise<Results['workflows']>;
+  workerProfiles(input: Input<'workerProfiles'>, signal?: AbortSignal): Promise<Results['workerProfiles']>;
+  workflowTemplates(input: Input<'workflowTemplates'>, signal?: AbortSignal): Promise<Results['workflowTemplates']>;
+  saveWorkflowTemplate(input: Input<'saveWorkflowTemplate'>, signal?: AbortSignal): Promise<Results['saveWorkflowTemplate']>;
+  runWorkflowTemplate(input: Input<'runWorkflowTemplate'>, signal?: AbortSignal): Promise<Results['runWorkflowTemplate']>;
+  createWorkflow(input: Input<'createWorkflow'>, signal?: AbortSignal): Promise<Results['createWorkflow']>;
+  planWorkflow(input: Input<'planWorkflow'>, signal?: AbortSignal): Promise<Results['planWorkflow']>;
+  reviseWorkflow(input: Input<'reviseWorkflow'>, signal?: AbortSignal): Promise<Results['reviseWorkflow']>;
+  cancelWorkflow(input: Input<'cancelWorkflow'>, signal?: AbortSignal): Promise<Results['cancelWorkflow']>;
+  retryWorkflowStep(input: Input<'retryWorkflowStep'>, signal?: AbortSignal): Promise<Results['retryWorkflowStep']>;
+  saveMemory(input: Input<'saveMemory'>, signal?: AbortSignal): Promise<Results['saveMemory']>;
+  memories(input: Input<'memories'>, signal?: AbortSignal): Promise<Results['memories']>;
+  setCapabilities(input: Input<'setCapabilities'>, signal?: AbortSignal): Promise<Results['setCapabilities']>;
+  recommend(input: Input<'recommend'>, signal?: AbortSignal): Promise<Results['recommend']>;
   receipt(input: Input<'receipt'>, signal?: AbortSignal): Promise<Results['receipt']>;
 }
 
@@ -66,13 +103,34 @@ export function createSessionSdk(transport: Transport): SessionSdk {
     join: (identity, serviceToken, signal) => call('join', { ...identity, protocolVersion, serviceToken }, signal),
     sessionStatus: () => call('sessionStatus', {}),
     rename: (input: Input<'rename'>) => call('rename', input),
-    listPeers: signal => call('listPeers', {}, signal),
+    listPeers: (signal, input = {}) => call('listPeers', input, signal),
     myGroups: () => call('myGroups', {}),
     send: (input, signal) => call('send', input, signal),
     broadcast: (input: Input<'broadcast'>) => call('broadcast', input),
     ask: (input: Input<'ask'>, signal?: AbortSignal) => call('ask', input, signal),
     reply: (input, signal) => call('reply', input, signal),
     pending: () => call('pending', {}),
+    history: (input = {}, signal) => call('history', input, signal),
+    inbox: (input = {}, signal) => call('inbox', input, signal),
+    markRead: (input, signal) => call('markRead', input, signal),
+    tasks: (input = {}, signal) => call('tasks', input, signal),
+    createTask: (input, signal) => call('createTask', input, signal),
+    updateTask: (input, signal) => call('updateTask', input, signal),
+    taskArtifact: (input, signal) => call('taskArtifact', input, signal),
+    workflows: (input = {}, signal) => call('workflows', input, signal),
+    workerProfiles: (input, signal) => call('workerProfiles', input, signal),
+    workflowTemplates: (input, signal) => call('workflowTemplates', input, signal),
+    saveWorkflowTemplate: (input, signal) => call('saveWorkflowTemplate', input, signal),
+    runWorkflowTemplate: (input, signal) => call('runWorkflowTemplate', input, signal),
+    createWorkflow: (input, signal) => call('createWorkflow', input, signal),
+    planWorkflow: (input, signal) => call('planWorkflow', input, signal),
+    reviseWorkflow: (input, signal) => call('reviseWorkflow', input, signal),
+    cancelWorkflow: (input, signal) => call('cancelWorkflow', input, signal),
+    retryWorkflowStep: (input, signal) => call('retryWorkflowStep', input, signal),
+    saveMemory: (input, signal) => call('saveMemory', input, signal),
+    memories: (input, signal) => call('memories', input, signal),
+    setCapabilities: (input, signal) => call('setCapabilities', input, signal),
+    recommend: (input, signal) => call('recommend', input, signal),
     receipt: (input, signal) => call('receipt', input, signal),
   };
 }
@@ -84,6 +142,14 @@ const paths: Record<Exclude<ControlOperation, 'moveGroup' | 'addGroupMembers' | 
   listGroups: ['GET', '/groups'],
   createGroup: ['POST', '/groups'],
   listMessages: ['GET', '/messages'],
+  listTasks: ['GET', '/tasks'],
+  listWorkflows: ['GET', '/workflows'],
+  dispatchWorkflow: ['POST', '/workflows'],
+  reassignWorkflowStep: ['POST', '/workflows:reassign'],
+  reviewWorkflowStep: ['POST', '/workflows:review'],
+  stopWorkflow: ['POST', '/workflows:stop'],
+  listWorkflowTemplates: ['GET', '/workflow-templates'],
+  listMemories: ['GET', '/memories'],
   readEvents: ['GET', '/events'],
 };
 

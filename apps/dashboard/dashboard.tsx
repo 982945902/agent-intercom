@@ -3,7 +3,10 @@ import { IntercomError, systemGroupId, type Session } from '../../packages/sdk/i
 import { GroupActivity } from './activity.js';
 import { History } from './history.js';
 import { errorMessage, sdk, useLiveEvents, useResource } from './live.js';
+import { Memories } from './memories.js';
 import { cliNames, SessionIcon } from './session-icon.js';
+import { Tasks } from './tasks.js';
+import { Workflows, WorkflowTemplates } from './workflows.js';
 
 const selectionLimit = 100;
 const loadRoster = () => sdk.listGroups();
@@ -305,6 +308,10 @@ export function Dashboard() {
                   <strong>{businessGroups.length}</strong> {businessGroups.length === 1 ? 'group' : 'groups'}
                 </span>
               )}
+              {!systemScope && <a className="stat-chip task-link" href="#tasks-heading">Tasks <span aria-hidden="true">↓</span></a>}
+              {!systemScope && <a className="stat-chip task-link" href="#workflows-heading">Workflows <span aria-hidden="true">↓</span></a>}
+              {!systemScope && <a className="stat-chip task-link" href="#templates-heading">Templates <span aria-hidden="true">↓</span></a>}
+              {!systemScope && <a className="stat-chip task-link" href="#memories-heading">Group memory <span aria-hidden="true">↓</span></a>}
             </div>}
           </div>
           {!systemScope && <button type="button" className="button primary" disabled={submitting || !roster.data} onClick={() => openGroupDialog('create')}>
@@ -391,7 +398,15 @@ export function Dashboard() {
             {!systemScope && selectionFull && <p className="feedback">Selection limit reached ({selectionLimit} sessions).</p>}
           </section>
           <History key={groupId ?? ''} groupId={groupId} groupNames={groupNames} sessions={sessions}
-            revision={live.messageRevision} messageId={messageId} onOpen={setMessageId} />
+            revision={live.messageRevision} discussionRevision={live.discussionRevision} messageId={messageId} onOpen={setMessageId} />
+          {!systemScope && <Tasks key={`tasks-${groupId ?? ''}`} groupId={groupId} groupNames={groupNames}
+            sessions={sessions} revision={live.taskRevision} discussionRevision={live.discussionRevision} />}
+          {!systemScope && <Workflows key={`workflows-${groupId ?? ''}`} groupId={groupId} groupNames={groupNames}
+            sessions={sessions} revision={live.workflowRevision} />}
+          {!systemScope && <WorkflowTemplates key={`templates-${groupId ?? ''}`} groupId={groupId} groupNames={groupNames}
+            sessions={sessions} revision={live.workflowRevision} />}
+          {!systemScope && <Memories key={`memories-${groupId ?? ''}`} groupId={groupId} groupNames={groupNames}
+            sessions={sessions} revision={live.memoryRevision} />}
         </div>
       </main>
       <dialog ref={dialog} className="group-dialog" aria-labelledby="group-dialog-title"
@@ -466,6 +481,14 @@ function SessionRow({ session, groupNames, showSelection, selected, disabled, on
             </span>
           </div>
         </div>
+        {session.adapterKind !== 'service' && (
+          <div className="session-capabilities">
+            <span className="session-load">
+              {session.capacity > 0 ? `${session.activeTasks}/${session.capacity} active` : `${session.activeTasks} active · Auto-assignment off`}
+            </span>
+            {session.skills.length > 0 && <span>Skills · {session.skills.join(', ')}</span>}
+          </div>
+        )}
       </th>
       <td>
         <div className="group-chips">

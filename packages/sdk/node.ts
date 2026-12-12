@@ -23,6 +23,7 @@ const localDelivery = z.object({
     message: z.object({
       id: z.string(), groupIdAtAccept: z.string(), fromSessionId: z.string(), fromName: z.string(), text: z.string(),
       kind: z.enum(['send', 'broadcast', 'ask', 'reply', 'late_reply']), replyTo: z.string().nullable(), createdAt: z.number(),
+      threadId: z.string().nullable().default(null), taskId: z.string().nullable().default(null),
       askState: z.enum(['waiting', 'replied', 'timed_out', 'cancelled']).nullable(),
     }),
     delivery: z.object({
@@ -151,7 +152,6 @@ export async function openLocalSession(
   const stop = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, stop.signal]) : stop.signal;
   let active: LocalTransport | undefined;
-  let inbound = Promise.resolve();
   function close() { stop.abort(); active?.close(); }
   signal.addEventListener('abort', close, { once: true });
   const sdk = createSessionSdk({
@@ -161,6 +161,9 @@ export async function openLocalSession(
     },
   });
   async function connect() {
+    // A delivery can share a socket read with the join response. Gate only this generation's queue.
+    const ready = Promise.withResolvers<void>();
+    let inbound = ready.promise;
     const connection = await connectLocal(path, event => {
       inbound = inbound.then(async () => {
         if (signal.aborted || active !== connection) return;
@@ -180,6 +183,7 @@ export async function openLocalSession(
       active = connection;
       return connection;
     } catch (error) { connection.close(); throw error; }
+    finally { ready.resolve(); }
   }
   let first: LocalTransport;
   try { first = await connect(); } catch (error) { close(); throw error; }

@@ -34,7 +34,7 @@ export function updateActivity(current: ActivityMessage[], events: IntercomEvent
       if (routeIndex !== -1) {
         const routes = message.routes.with(routeIndex, { ...message.routes[routeIndex], state: state as DeliveryState });
         next = next.with(index, { ...message, routes });
-      } else if (state === 'queued' && sessionId) {
+      } else if ((state === 'queued' || state === 'deferred') && sessionId) {
         const routes: Route[] = [...message.routes, { id: deliveryId, to: sessionId, state }];
         next = next.with(index, { ...message, routes });
       }

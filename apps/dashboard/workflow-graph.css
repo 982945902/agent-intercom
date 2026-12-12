@@ -1,0 +1,65 @@
+.workflow-graph {
+  margin: 0 var(--panel-pad, 1.2rem) .85rem;
+  font-size: .78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.workflow-graph h3 { margin: 0 0 .15rem; font-size: .88rem; color: var(--ink); }
+.graph-viewport {
+  margin-block-start: .55rem;
+  max-block-size: 16rem;
+  overflow: auto;
+  padding: .75rem;
+  scroll-padding: .75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--soft);
+}
+.graph-canvas { position: relative; margin-inline: auto; }
+.graph-canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; }
+.graph-canvas path {
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.graph-canvas path[data-path="true"] { stroke: var(--accent); stroke-width: 3; }
+.graph-node {
+  position: absolute;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: start;
+  gap: .25rem;
+  padding: .55rem .65rem;
+  font-size: .82rem;
+  text-align: start;
+  background: var(--surface-raised);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}
+.graph-node :is(code, strong, .graph-attempt) { max-inline-size: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.graph-node :is(code, .graph-attempt) { color: var(--muted); font-size: .75rem; }
+.graph-node:hover, .graph-node[data-relation] { border-color: var(--accent); }
+.graph-node[data-relation]:not([aria-pressed="true"]) { border-style: dashed; }
+.graph-node[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-width: 2px;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.graph-selection { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .85rem; }
+.graph-selection:not(:empty) { margin-block-start: .5rem; }
+.graph-selection strong { min-inline-size: 0; color: var(--ink); }
+:is(.graph-selection, .step-heading) .task-link { display: inline-flex; align-items: center; min-block-size: var(--target); }
+.workflow-steps > li[aria-current="step"] {
+  border-inline-start: 3px solid var(--accent);
+  background: var(--accent-soft);
+  padding-inline: .7rem;
+}
+.step-attempts { margin: .6rem 0 0; padding-inline-start: 1.25rem; font-size: .78rem; }
+.step-attempts > li { padding: .35rem .6rem; border-inline-start: 2px solid var(--line-strong); background: var(--soft); }
+.step-attempts > li + li { margin-block-start: .35rem; }
+.step-attempts .step-meta { margin: 0; }
+.step-attempts .badge.offline { color: var(--warn); background: var(--warn-soft); border-color: var(--warn-line); }
