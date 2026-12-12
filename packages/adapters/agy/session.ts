@@ -5,25 +5,30 @@ import {
 import { openLocalSession, type LocalSession } from '../../sdk/node.js';
 import { isAgyHostGone, sendAgyMessage, verifyAgyConversation, type AgyContext } from './host.js';
 
-const agyCommands = ['join', 'list', 'groups', 'status', 'send', 'ask', 'pending', 'reply', 'broadcast'] as const;
-export type AgyCommand = typeof agyCommands[number];
-export type AgyResult = Results['join' | 'listPeers' | 'myGroups' | 'sessionStatus' | 'send' | 'ask' | 'pending' | 'reply' | 'broadcast'];
+const agyOperations = {
+  join: 'join', list: 'listPeers', groups: 'myGroups', status: 'sessionStatus',
+  capabilities: 'setCapabilities', recommend: 'recommend',
+  send: 'send', ask: 'ask', pending: 'pending', history: 'history', reply: 'reply', broadcast: 'broadcast',
+  inbox: 'inbox', 'mark-read': 'markRead', tasks: 'tasks', 'create-task': 'createTask', 'update-task': 'updateTask',
+  'task-artifact': 'taskArtifact', 'revise-workflow': 'reviseWorkflow',
+  workflows: 'workflows', 'create-workflow': 'createWorkflow', 'plan-workflow': 'planWorkflow', 'cancel-workflow': 'cancelWorkflow',
+  'worker-profiles': 'workerProfiles', 'save-workflow-template': 'saveWorkflowTemplate',
+  'workflow-templates': 'workflowTemplates', 'run-workflow-template': 'runWorkflowTemplate',
+  'retry-workflow-step': 'retryWorkflowStep', 'save-memory': 'saveMemory', memories: 'memories',
+} as const;
+export type AgyCommand = keyof typeof agyOperations;
+export type AgyResult = Results[typeof agyOperations[AgyCommand]];
 
 export function isAgyCommand(command: unknown): command is AgyCommand {
-  return typeof command === 'string' && agyCommands.some(candidate => candidate === command);
+  return typeof command === 'string' && Object.hasOwn(agyOperations, command);
 }
 
 export function parseAgyInput(command: AgyCommand, input: unknown) {
-  switch (command) {
-    case 'join':
-      return input && typeof input === 'object' && 'name' in input && input.name !== undefined
-        ? parseInput('rename', input) : {};
-    case 'list': return parseInput('listPeers', input);
-    case 'groups': return parseInput('myGroups', input);
-    case 'status': return parseInput('sessionStatus', input);
-    case 'pending': return parseInput('pending', input);
-    default: return parseInput(command, input);
+  if (command === 'join') {
+    return input && typeof input === 'object' && 'name' in input && input.name !== undefined
+      ? parseInput('rename', input) : {};
   }
+  return parseInput(agyOperations[command], input);
 }
 
 interface Conversation {
@@ -133,23 +138,43 @@ export class AgySessions {
     await this.verify(joined, context);
     signal.throwIfAborted();
     const sdk = joined.session!.sdk;
-    switch (command) {
-      case 'list':
-        parseInput('listPeers', input);
-        return sdk.listPeers();
-      case 'groups':
-        parseInput('myGroups', input);
+    const operation = agyOperations[command];
+    switch (operation) {
+      case 'listPeers': return sdk.listPeers(signal, parseInput(operation, input));
+      case 'setCapabilities': return sdk.setCapabilities(parseInput(operation, input), signal);
+      case 'recommend': return sdk.recommend(parseInput(operation, input), signal);
+      case 'myGroups':
+        parseInput(operation, input);
         return sdk.myGroups();
-      case 'status':
-        parseInput('sessionStatus', input);
+      case 'sessionStatus':
+        parseInput(operation, input);
         return sdk.sessionStatus();
-      case 'send': return sdk.send(parseInput('send', input));
-      case 'ask': return sdk.ask(parseInput('ask', input), signal);
+      case 'send': return sdk.send(parseInput(operation, input), signal);
+      case 'inbox': return sdk.inbox(parseInput(operation, input), signal);
+      case 'markRead': return sdk.markRead(parseInput(operation, input), signal);
+      case 'tasks': return sdk.tasks(parseInput(operation, input), signal);
+      case 'createTask': return sdk.createTask(parseInput(operation, input), signal);
+      case 'updateTask': return sdk.updateTask(parseInput(operation, input), signal);
+      case 'taskArtifact': return sdk.taskArtifact(parseInput(operation, input), signal);
+      case 'workflows': return sdk.workflows(parseInput(operation, input), signal);
+      case 'createWorkflow': return sdk.createWorkflow(parseInput(operation, input), signal);
+      case 'planWorkflow': return sdk.planWorkflow(parseInput(operation, input), signal);
+      case 'reviseWorkflow': return sdk.reviseWorkflow(parseInput(operation, input), signal);
+      case 'cancelWorkflow': return sdk.cancelWorkflow(parseInput(operation, input), signal);
+      case 'retryWorkflowStep': return sdk.retryWorkflowStep(parseInput(operation, input), signal);
+      case 'workerProfiles': return sdk.workerProfiles(parseInput(operation, input), signal);
+      case 'saveWorkflowTemplate': return sdk.saveWorkflowTemplate(parseInput(operation, input), signal);
+      case 'workflowTemplates': return sdk.workflowTemplates(parseInput(operation, input), signal);
+      case 'runWorkflowTemplate': return sdk.runWorkflowTemplate(parseInput(operation, input), signal);
+      case 'saveMemory': return sdk.saveMemory(parseInput(operation, input), signal);
+      case 'memories': return sdk.memories(parseInput(operation, input), signal);
+      case 'ask': return sdk.ask(parseInput(operation, input), signal);
+      case 'history': return sdk.history(parseInput(operation, input), signal);
       case 'pending':
-        parseInput('pending', input);
+        parseInput(operation, input);
         return sdk.pending();
-      case 'reply': return sdk.reply(parseInput('reply', input));
-      case 'broadcast': return sdk.broadcast(parseInput('broadcast', input));
+      case 'reply': return sdk.reply(parseInput(operation, input));
+      case 'broadcast': return sdk.broadcast(parseInput(operation, input));
     }
   }
 

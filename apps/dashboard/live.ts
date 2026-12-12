@@ -56,6 +56,10 @@ export function useLiveEvents(group: { id: string; since: number }) {
   const [cursor, setCursor] = useState<number>();
   const [rosterRevision, setRosterRevision] = useState(0);
   const [messageRevision, setMessageRevision] = useState(0);
+  const [discussionRevision, setDiscussionRevision] = useState(0);
+  const [taskRevision, setTaskRevision] = useState(0);
+  const [workflowRevision, setWorkflowRevision] = useState(0);
+  const [memoryRevision, setMemoryRevision] = useState(0);
   const [streamError, setStreamError] = useState<string>();
   const [subscription, setSubscription] = useState(0);
   const lastCursor = useRef<number | undefined>(undefined);
@@ -79,10 +83,23 @@ export function useLiveEvents(group: { id: string; since: number }) {
           lastCursor.current = page.cursor;
           setCursor(page.cursor);
           setStreamError(undefined);
-          if (page.reset || page.events.some(event => event.type === 'session' || event.type === 'group')) {
+          const tasksChanged = page.reset || page.events.some(event => event.type === 'task');
+          if (tasksChanged || page.events.some(event => event.type === 'session' || event.type === 'group')) {
             setRosterRevision(revision => revision + 1);
           }
-          if (page.reset || page.events.some(event => event.type === 'message' || event.type === 'delivery' || event.type === 'ask')) {
+          if (tasksChanged) {
+            setTaskRevision(revision => revision + 1);
+          }
+          if (page.reset || page.events.some(event => event.type === 'workflow')) {
+            setWorkflowRevision(revision => revision + 1);
+          }
+          if (page.reset || page.events.some(event => event.type === 'memory')) {
+            setMemoryRevision(revision => revision + 1);
+          }
+          if (page.reset || page.events.some(event => event.type === 'message' && event.state === 'broadcast')) {
+            setDiscussionRevision(revision => revision + 1);
+          }
+          if (page.reset || page.events.some(event => event.type === 'message' || event.type === 'delivery' || event.type === 'ask' || event.type === 'read')) {
             setMessageRevision(revision => revision + 1);
             showActivity(page, connectedAt);
           }
@@ -96,7 +113,7 @@ export function useLiveEvents(group: { id: string; since: number }) {
   }, [subscription]);
 
   return {
-    cursor, rosterRevision, messageRevision, streamError,
+    cursor, rosterRevision, messageRevision, discussionRevision, taskRevision, workflowRevision, memoryRevision, streamError,
     activity: activity?.group === group ? activity.messages : [],
     reconnect() {
       setStreamError(undefined);
@@ -107,11 +124,11 @@ export function useLiveEvents(group: { id: string; since: number }) {
 
 export const historyPageSize = 50;
 
-export async function loadHistory(groupId: string | undefined, count: number): Promise<Results['listMessages']> {
+export async function loadHistory(filters: Input<'listMessages'>, count: number): Promise<Results['listMessages']> {
   const records: Results['listMessages']['records'] = [];
   let nextBefore: number | null = null;
   do {
-    const input: Input<'listMessages'> = { groupId, limit: Math.min(200, count - records.length) };
+    const input: Input<'listMessages'> = { ...filters, limit: Math.min(200, count - records.length) };
     if (nextBefore !== null) input.before = nextBefore;
     const page = await sdk.listMessages(input);
     records.push(...page.records);

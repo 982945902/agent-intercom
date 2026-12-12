@@ -13,6 +13,7 @@ import {
 import { runtimeDirectory } from '../../packages/sdk/node.js';
 import { Daemon, peerConnection } from './daemon.js';
 import { Store } from './store.js';
+import { createNativeTelemetry } from './telemetry.js';
 
 const frameId = z.string().min(1).max(256);
 const localFrame = z.discriminatedUnion('type', [
@@ -87,7 +88,8 @@ async function main() {
   const tokenBytes = Buffer.from(token);
   const dashboard = fileURLToPath(new URL('../../dashboard/', import.meta.url));
   const clients = new Set<{ flush(): void; close(): void }>();
-  const store = new Store(join(directory, 'intercom.sqlite'));
+  const telemetry = await createNativeTelemetry();
+  const store = new Store(join(directory, 'intercom.sqlite'), telemetry);
   const daemon = new Daemon(store, () => { for (const client of clients) client.flush(); }, value =>
     value !== undefined && timingSafeEqual(serviceTokenBytes, Buffer.from(value, 'hex')));
   const offlineRetention = 24 * 60 * 60 * 1000;
@@ -237,9 +239,47 @@ async function main() {
       operation = membership[2] === 'add' ? 'addGroupMembers' : membership[2] === 'remove' ? 'removeGroupMembers' : 'moveGroup';
       const body = await readBody(request);
       input = { ...(body && typeof body === 'object' ? body : {}), groupId: decodeURIComponent(membership[1]) };
+    } else if (method === 'GET' && path === '/tasks') {
+      operation = 'listTasks';
+      input = {
+        groupId: searchParams.get('groupId') ?? undefined, state: searchParams.get('state') ?? undefined,
+        taskId: searchParams.get('taskId') ?? undefined, before: queryInteger(searchParams, 'before'), limit: queryInteger(searchParams, 'limit'),
+      };
+    } else if (method === 'GET' && path === '/workflows') {
+      operation = 'listWorkflows';
+      input = {
+        groupId: searchParams.get('groupId') ?? undefined, state: searchParams.get('state') ?? undefined,
+        workflowId: searchParams.get('workflowId') ?? undefined, before: queryInteger(searchParams, 'before'), limit: queryInteger(searchParams, 'limit'),
+      };
+    } else if (method === 'POST' && path === '/workflows') {
+      operation = 'dispatchWorkflow';
+      input = await readBody(request);
+    } else if (method === 'POST' && path === '/workflows:reassign') {
+      operation = 'reassignWorkflowStep';
+      input = await readBody(request);
+    } else if (method === 'POST' && path === '/workflows:review') {
+      operation = 'reviewWorkflowStep';
+      input = await readBody(request);
+    } else if (method === 'POST' && path === '/workflows:stop') {
+      operation = 'stopWorkflow';
+      input = await readBody(request);
+    } else if (method === 'GET' && path === '/workflow-templates') {
+      operation = 'listWorkflowTemplates';
+      input = { groupId: searchParams.get('groupId') ?? undefined,
+        before: queryInteger(searchParams, 'before'), limit: queryInteger(searchParams, 'limit') };
+    } else if (method === 'GET' && path === '/memories') {
+      operation = 'listMemories';
+      input = {
+        groupId: searchParams.get('groupId') ?? undefined, query: searchParams.get('query') ?? undefined,
+        kind: searchParams.get('kind') ?? undefined, before: queryInteger(searchParams, 'before'), limit: queryInteger(searchParams, 'limit'),
+      };
     } else if (method === 'GET' && path === '/messages') {
       operation = 'listMessages';
-      input = { groupId: searchParams.get('groupId') ?? undefined, before: queryInteger(searchParams, 'before'), limit: queryInteger(searchParams, 'limit') };
+      input = {
+        groupId: searchParams.get('groupId') ?? undefined, query: searchParams.get('query') ?? undefined,
+        threadId: searchParams.get('threadId') ?? undefined, taskId: searchParams.get('taskId') ?? undefined,
+        view: searchParams.get('view') ?? undefined, before: queryInteger(searchParams, 'before'), limit: queryInteger(searchParams, 'limit'),
+      };
     } else if (method === 'GET' && messageId) {
       operation = 'getMessage';
       input = { messageId: decodeURIComponent(messageId) };
@@ -283,6 +323,7 @@ async function main() {
     if (closing) return;
     closing = true;
     clearInterval(offlineSweep);
+    daemon.close();
     for (const client of clients) client.close();
     for (const closePeer of shutdownPeers) closePeer();
     http.close();
@@ -291,6 +332,7 @@ async function main() {
       rmSync(endpointPath, { force: true });
       store.db.close();
       lock.close();
+      void telemetry?.close();
     });
   }
   process.once('SIGINT', shutdown);

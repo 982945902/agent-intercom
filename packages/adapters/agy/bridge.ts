@@ -91,7 +91,7 @@ export async function callAgyBridge(command: AgyCommand, input: unknown, options
   const args = parseAgyInput(command, input);
   const context = agyContextFromEnv(options.env);
   const directory = options.directory ?? runtimeDirectory(options.env);
-  const askTimeout = 'timeoutMs' in args && typeof args.timeoutMs === 'number' ? args.timeoutMs : 0;
+  const askTimeout = command === 'ask' && 'timeoutMs' in args && typeof args.timeoutMs === 'number' ? args.timeoutMs : 0;
   const timeout = AbortSignal.timeout(askTimeout + 30000);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   try {

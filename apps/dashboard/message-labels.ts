@@ -1,6 +1,7 @@
 import type { DeliveryState, Message } from '../../packages/sdk/index.js';
 
 export const deliveryLabels: Record<DeliveryState, string> = {
+  deferred: 'Waiting for reconnect',
   queued: 'Queued',
   adapter_received: 'Adapter received',
   host_accepted: 'Host accepted',

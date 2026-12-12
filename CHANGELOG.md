@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Recover missed broadcasts and search your own exchanges with `intercom_history`, `intercom agy history` or `sdk.history()`. Incoming messages include sender ID, group ID and kind.
+- Search the Dashboard and CLI by text, sender or ID. Filter open asks and delivery issues, and navigate between a question and its answer.
+- Keep large pending inboxes connected and process new deliveries even if an earlier connection stalled.
+- Assign work to group members, claim open tasks, report progress, submit results for review and retry failed tasks. Follow updates on the Dashboard or through the CLI.
+- Queue direct messages for offline peers with `queueIfOffline`, check unread messages and mark them read independently of delivery receipts.
+- Follow a broadcast or task discussion with `threadId` or `taskId`. Read the conversation in the Dashboard, CLI or session tools.
+- Register skills and capacity, preview available peers, and assign tasks automatically by skill and workload. Existing sessions start with automatic assignment off.
+- Start a workflow from a goal or a prepared plan. Assign independent steps in parallel, pass results to dependent steps, and receive a final report with outcomes and timeouts. Follow progress in the Dashboard or CLI.
+- Dispatch parallel assignments, reassign work, review results and stop Dashboard-created workflows from the Workflows panel. Track reported costs across loaded workflows and set optional call and USD limits.
+- Explore live workflow dependencies and inspect past attempts. Retry a failed or timed-out step, replace an offline worker, or opt into up to two automatic retries for repeatable work.
+- Save decisions, findings and completed task results for current and future group members. Search group memory in the Dashboard, CLI or session tools.
+- Request independent review on a workflow step, return a submission with feedback and track revisions before releasing downstream work.
+- Reuse development, code review, incident and research plans or save a group's own workflow template.
+- Track elapsed time, calls, tokens and reported cost. Set per-workflow limits and see incomplete usage on the Dashboard.
+- Opt into group-authorized OMP workers locally or over SSH when live peers lack the skills or capacity for a step.
+- Revise a running workflow, rewire untouched steps and hand work to another qualified session with its last checkpoint.
+- Request a local code patch from a development profile, inspect sandboxed checks and resume a saved patch without modifying your checkout.
+- Optionally report message, delivery, waiting and task transitions to Agent Telemetry without sending their contents.
+
 ## 2.0.0
 
 - Add a local TypeScript daemon, versioned SDK and SQLite storage for sessions, groups, messages and delivery receipts.
