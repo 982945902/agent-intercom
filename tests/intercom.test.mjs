@@ -1868,11 +1868,18 @@ test('OMP acknowledges native admission before the turn finishes and shows late 
   const commands = new Map();
   const prompts = [];
   let input;
+  let belowEditor;
   const tools = new Map();
   const submitted = [];
   const ctx = {
     agent: { kind: 'main' }, hasUI: true, cwd: directory, sessionManager: { getSessionId: () => 'native-omp' },
-    ui: { setStatus() {}, notify() {}, async input(title, placeholder) { prompts.push({ title, placeholder }); return input; } },
+    ui: {
+      setStatus() {}, notify() {},
+      setWidget(_key, lines, options) {
+        if (!lines || options?.placement === 'belowEditor') belowEditor = lines?.join('\n');
+      },
+      async input(title, placeholder) { prompts.push({ title, placeholder }); return input; },
+    },
   };
   intercomExtension({
     on: (event, handler) => handlers.set(event, handler),
@@ -1975,13 +1982,17 @@ test('OMP acknowledges native admission before the turn finishes and shows late 
     const { stdout } = await run(process.execPath, [cli, 'messages', 'list', '--view', 'asks', '--query', 'EXPIRE', '--json'], { env: server.env });
     assert.deepEqual(JSON.parse(stdout).result.records.map(r => r.message.id), [ask.id]);
 
+    await eventually(() => belowEditor === `Intercom · ${omp.name} · default`);
     const { group } = await control.createGroup({ name: 'resume', sessionIds: [omp.id] });
+    await eventually(() => belowEditor === `Intercom · ${omp.name} · resume, default`);
     handlers.get('session_shutdown')({}, ctx);
+    assert.equal(belowEditor, undefined);
     await eventually(async () => (await control.listSessions({ groupId: group.id, online: false })).length === 1);
     handlers.get('session_start')({}, ctx);
     const resumed = await eventually(async () => (await control.listSessions({ groupId: group.id, online: true }))[0]);
     assert.equal(resumed.id, omp.id);
     assert.equal(resumed.name, omp.name);
+    await eventually(() => belowEditor === `Intercom · ${omp.name} · resume, default`);
     assert.deepEqual((await control.listSessions({})).map(session => session.id).sort(), [recipient, omp.id].sort());
 
     await commands.get('intercom-id').handler('', ctx);
@@ -1989,10 +2000,14 @@ test('OMP acknowledges native admission before the turn finishes and shows late 
     assert.equal((await control.listSessions({ groupId: group.id }))[0].name, omp.name);
     input = '  dialog-alias  ';
     await commands.get('intercom-id').handler('', ctx);
+    assert.equal(belowEditor, 'Intercom · dialog-alias · resume, default');
     assert.equal((await control.listSessions({ groupId: group.id }))[0].name, 'dialog-alias');
     await commands.get('intercom-alias').handler('inline-alias', ctx);
+    assert.equal(belowEditor, 'Intercom · inline-alias · resume, default');
     assert.equal((await control.listSessions({ groupId: group.id }))[0].name, 'inline-alias');
     assert.equal(prompts.length, 2);
+    await control.removeGroupMembers({ groupId: group.id, sessionIds: [omp.id] });
+    await eventually(() => belowEditor === 'Intercom · inline-alias · default');
   } finally {
     handlers.get('session_shutdown')({}, ctx);
     for (const submission of submitted) submission.resolve();
