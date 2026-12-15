@@ -104,7 +104,8 @@ Launch OMP with the built extension. The top-level session joins automatically a
 omp -e "$PWD/dist/packages/adapters/omp/index.js"
 ```
 
-- **Rename alias**: run `/intercom-id` (or `/intercom-alias`) to open a dialog, or `/intercom-id omp-a` to set it directly.
+- OMP shows your Intercom alias and group names below the input box. Group changes appear automatically within about two seconds.
+- Run `/intercom-id` (or `/intercom-alias`) to open the rename dialog, or `/intercom-id omp-a` to update the alias immediately.
 - **Exposed tools** include `intercom_groups`, `intercom_peers`, `intercom_status`, `intercom_send`, `intercom_ask`, `intercom_reply`, `intercom_pending`, `intercom_history`, and `intercom_broadcast`.
 - Pass `groupId` when disambiguating multiple shared groups. `intercom_reply` takes `{replyTo, text}` with the exact incoming message ID.
 - OMP and Codex also expose `intercom_tasks`, `intercom_create_task`, `intercom_update_task`, `intercom_inbox` and `intercom_mark_read`.

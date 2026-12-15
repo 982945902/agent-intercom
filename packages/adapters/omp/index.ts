@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { IntercomError, formatIncoming, type IncomingDelivery, type NativeIdentity, type SessionSdk } from '../../sdk/index.js';
+import {
+  defaultGroupId, IntercomError, formatIncoming, type IncomingDelivery, type NativeIdentity, type Session, type SessionSdk,
+} from '../../sdk/index.js';
 import { openLocalSession } from '../../sdk/node.js';
 import { registerIntercomTools, type OmpTool } from './tools.js';
 
@@ -20,6 +22,7 @@ interface OmpContext {
   sessionManager: { getSessionId(): string };
   ui: {
     setStatus(key: string, text: string | undefined): void;
+    setWidget(key: string, lines: string[] | undefined, options?: { placement: 'belowEditor' }): void;
     input(title: string, placeholder?: string): Promise<string | undefined>;
     notify(text: string, kind: 'info' | 'error'): void;
   };
@@ -42,6 +45,7 @@ interface ActiveSession {
   stop: AbortController;
   admissions: Map<string, () => void>;
   sdk?: SessionSdk;
+  display?: { name: string; membershipVersion: number; groups: string };
 }
 
 function errorText(error: unknown): string {
@@ -78,6 +82,37 @@ export default function intercomExtension(omp: OmpApi): void {
     await sdk.receipt({ ...receipt, state: 'host_accepted' });
   }
 
+  async function refreshIdentity(session: ActiveSession, sdk: SessionSdk, renamed?: Session): Promise<void> {
+    const previous = session.display;
+    const { name, membershipVersion } = renamed ?? await sdk.sessionStatus();
+    if (previous?.membershipVersion === membershipVersion && previous.name === name) return;
+    const groups = previous?.membershipVersion === membershipVersion ? previous.groups : (await sdk.myGroups())
+      .sort((a, b) => Number(a.id === defaultGroupId) - Number(b.id === defaultGroupId) || a.name.localeCompare(b.name))
+      .map(group => group.name).join(', ');
+    // A rename can finish while the previous membership lookup is in flight.
+    if (!isCurrent(session) || (!renamed && session.display !== previous)) return;
+    session.display = { name, membershipVersion, groups };
+    const line = `Intercom · ${name} · ${groups}`.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ');
+    session.ctx.ui.setWidget(statusKey, [line], { placement: 'belowEditor' });
+  }
+
+  async function watchIdentity(session: ActiveSession, sdk: SessionSdk): Promise<void> {
+    const { signal } = session.stop;
+    while (isCurrent(session)) {
+      try {
+        await refreshIdentity(session, sdk);
+      } catch (error) {
+        if (!isCurrent(session)) return;
+        if (!(error instanceof IntercomError) || error.code !== 'UNAVAILABLE') throw error;
+        if (session.display) {
+          session.display = undefined;
+          session.ctx.ui.setWidget(statusKey, ['Intercom reconnecting'], { placement: 'belowEditor' });
+        }
+      }
+      await delay(2000, undefined, { signal, ref: false });
+    }
+  }
+
   async function connect(session: ActiveSession): Promise<void> {
     const { signal } = session.stop;
     while (!signal.aborted) {
@@ -91,6 +126,7 @@ export default function intercomExtension(omp: OmpApi): void {
         if (isCurrent(session)) {
           session.sdk = local.sdk;
           session.ctx.ui.setStatus(statusKey, undefined);
+          if (session.ctx.hasUI) return watchIdentity(session, local.sdk);
         }
         return;
       } catch (error) {
@@ -106,6 +142,7 @@ export default function intercomExtension(omp: OmpApi): void {
     active = undefined;
     previous?.stop.abort();
     previous?.ctx.ui.setStatus(statusKey, undefined);
+    if (previous?.ctx.hasUI) previous.ctx.ui.setWidget(statusKey, undefined);
   }
 
   function startSession(ctx: OmpContext): void {
@@ -173,9 +210,9 @@ export default function intercomExtension(omp: OmpApi): void {
           }
         }
         const presence = await sdk.rename({ name });
-        if (isCurrent(session)) {
-          ctx.ui.notify(`Intercom alias: ${presence.name} · groups: ${(presence.groupIds ?? [presence.groupId]).join(', ')} · ${presence.online ? 'online' : 'offline'}`, 'info');
-        }
+        if (!isCurrent(session)) return;
+        if (ctx.hasUI) await refreshIdentity(session, sdk, presence);
+        else ctx.ui.notify(`Intercom alias: ${presence.name} · groups: ${(presence.groupIds ?? [presence.groupId]).join(', ')} · ${presence.online ? 'online' : 'offline'}`, 'info');
       } catch (error) {
         ctx.ui.notify(errorText(error), 'error');
       }
