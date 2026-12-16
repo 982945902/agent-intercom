@@ -10,7 +10,7 @@ const id = z.string().trim().min(1).max(256);
 const label = z.string().trim().min(1).max(100);
 const text = z.string().min(1).max(64 * 1024).refine(value => value.trim().length > 0);
 export const identitySchema = z.object({
-  adapterKind: z.enum(['omp', 'agy', 'alma', 'codex', 'service']),
+  adapterKind: z.enum(['omp', 'agy', 'alma', 'codex', 'hermes', 'service']),
   hostInstanceId: id,
   nativeSessionId: id,
   name: label.optional(),

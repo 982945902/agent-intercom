@@ -6,25 +6,25 @@ import {
 import { workflowTools } from '../workflow-tools.js';
 import type { OmpContext } from './index.js';
 
-export interface OmpTool {
+export interface OmpTool<Context = OmpContext> {
   name: string;
   label: string;
   description: string;
   parameters: Record<string, unknown>;
   execute(
-    toolCallId: string, params: unknown, signal: AbortSignal | undefined, onUpdate: unknown, ctx: OmpContext,
+    toolCallId: string, params: unknown, signal: AbortSignal | undefined, onUpdate: unknown, ctx: Context,
   ): Promise<{ content: Array<{ type: 'text'; text: string }>; details: unknown }>;
 }
 
-export function registerIntercomTools(
-  register: (tool: OmpTool) => void,
-  sessionSdk: (ctx: OmpContext) => SessionSdk,
+export function registerIntercomTools<Context>(
+  register: (tool: OmpTool<Context>) => void,
+  sessionSdk: (ctx: Context) => SessionSdk,
 ): void {
   function tool<K extends Operation>(
     operation: K,
     name: string,
     description: string,
-    call: (ctx: OmpContext, params: Input<K>, signal?: AbortSignal) => Promise<Results[K]>,
+    call: (ctx: Context, params: Input<K>, signal?: AbortSignal) => Promise<Results[K]>,
   ): void {
     const { $schema: _, ...parameters } = z.toJSONSchema(operations[operation], { io: 'input' });
     register({
@@ -40,7 +40,7 @@ export function registerIntercomTools(
     });
   }
 
-  tool('sessionStatus', 'status', 'Show this OMP session’s Intercom ID, alias, groups, and presence.',
+  tool('sessionStatus', 'status', 'Show this session’s Intercom ID, alias, groups, and presence.',
     ctx => sessionSdk(ctx).sessionStatus());
   tool('listPeers', 'peers', 'List online peers, shared groups and system services. Set includeOffline to find offline peers by ID.',
     (ctx, params, signal) => sessionSdk(ctx).listPeers(signal, params));

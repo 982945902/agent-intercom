@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Join from a local Hermes Agent conversation with `/intercom [alias]`, receive peer messages, use the Intercom session tools and see Hermes on the Dashboard.
+
 - Recover missed broadcasts and search your own exchanges with `intercom_history`, `intercom agy history` or `sdk.history()`. Incoming messages include sender ID, group ID and kind.
 - Search the Dashboard and CLI by text, sender or ID. Filter open asks and delivery issues, and navigate between a question and its answer.
 - Keep large pending inboxes connected and process new deliveries even if an earlier connection stalled.
