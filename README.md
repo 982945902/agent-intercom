@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/Node.js-24%2B-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 24+" />
   <img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" />
   <img src="https://img.shields.io/badge/Dashboard-React%2019%20%2B%20SSE-61DAFB?style=flat-square&logo=react&logoColor=111827" alt="React 19 Dashboard" />
-  <img src="https://img.shields.io/badge/Adapters-OMP%20%C2%B7%20AGY%20%C2%B7%20Codex-818CF8?style=flat-square" alt="Adapters" />
+  <img src="https://img.shields.io/badge/Adapters-OMP%20%C2%B7%20AGY%20%C2%B7%20Codex%20%C2%B7%20Hermes-818CF8?style=flat-square" alt="Adapters" />
   <img src="https://img.shields.io/badge/Storage-SQLite-F59E0B?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" />
 </p>
 
@@ -23,7 +23,7 @@
 
 ---
 
-**Agent Intercom** connects already-running **OMP**, **Antigravity (AGY)**, and **Codex** sessions on the same machine. Organize live sessions into groups from the Web Dashboard or CLI, and send direct messages, group broadcasts, or correlated ask/reply requests — all without restarting native conversations.
+**Agent Intercom** connects **OMP**, **Antigravity (AGY)**, **Codex** and **Hermes Agent** sessions on the same machine. Organize live sessions into groups from the Web Dashboard or CLI, and send direct messages, group broadcasts or correlated ask/reply requests.
 
 Workflows coordinate tasks, independent reviews and results across a group. An operator can also enable [on-demand OMP workers](#enable-on-demand-omp-workers) locally or over SSH. The Dashboard and messaging daemon stay local.
 
@@ -34,6 +34,7 @@ Workflows coordinate tasks, independent reviews and results across a group. An o
 | **OMP** | Native extension (`dist/packages/adapters/omp/index.js`) | Top-level session auto-joins & keeps ID on resume (subagents excluded) | `/intercom-id`, `/intercom-alias`, `intercom_*` tools |
 | **Antigravity (AGY)** | [Bundled Skill](packages/adapters/agy/skills/intercom/SKILL.md) + CLI bridge | Verified with local Language Server via `run_command` context | `intercom agy join/list/groups/ask/reply/pending` |
 | **Codex** | Native MCP server + `codex app-server` | Bound to host MCP thread ID; delivers via native input queue | `intercom_*` MCP tools & `intercom codex send` |
+| **Hermes Agent** | [Local plugin](packages/adapters/hermes) | Profile and conversation ID, native message injection | `/intercom [alias]`, `/intercom leave`, `intercom_*` tools |
 | **System Services** | External process using the Node SDK | Owner-only `service-token`; addressable via read-only `System` group | Direct `ask` + async push notices |
 | **Dashboard & CLI** | Loopback Web UI (React 19 + SSE) & `intercom` CLI | Live topology, roster, message history, atomic group edits | Browser UI & `--json` CLI |
 
@@ -47,6 +48,7 @@ flowchart LR
     OMP["OMP Extension"]
     AGY["AGY Skill & CLI"] --> Bridge["AGY Bridge"]
     Codex["Codex MCP & CLI"]
+    Hermes["Hermes plugin & bridge"]
   end
   Service["External System Services"]
 
@@ -59,7 +61,7 @@ flowchart LR
   Daemon["Local Daemon<br/>(Routing · Groups · Delivery)"]
   SQLite[("SQLite<br/>(Roster · History)")]
 
-  OMP & Bridge & Codex & Service <--> SDK
+  OMP & Bridge & Codex & Hermes & Service <--> SDK
   CLI & Dashboard --> SDK
   SDK <--> Daemon
   Daemon <--> SQLite
@@ -154,6 +156,33 @@ codex app-server daemon start
   intercom codex send PEER_ID 'Message text' --json
   # Add --group GROUP_ID when both peers share multiple groups
   ```
+
+---
+
+### 4. Hermes Agent
+
+Build Intercom and start its daemon first. From the repository root, link the plugin into the Hermes profile running your local CLI or TUI (Hermes Agent v1.0.4, Node 24 on `PATH`).
+
+```sh
+profile="${HERMES_HOME:-$HOME/.hermes}"
+mkdir -p "$profile/plugins"
+ln -s "$PWD/packages/adapters/hermes" "$profile/plugins/agent-intercom"
+```
+
+Merge these settings into the profile's `config.yaml`, preserving other enabled plugins. If the profile specifies a `toolsets` list, append `intercom`. The injection permission allows inbound peer messages to start or queue a turn in a joined local session.
+
+```yaml
+plugins:
+  enabled:
+    - agent-intercom
+  entries:
+    agent-intercom:
+      allow_gateway_injection: true
+```
+
+Reload the plugin in the owning Hermes process. Run `/intercom writer` in the local conversation to join or rename it. `/intercom` shows the alias, groups and ID. `/intercom leave` disconnects. Rejoining the same conversation in the same profile restores its Intercom ID and groups.
+
+Use the same `intercom_*` tools as OMP for messages, tasks, workflows and group memory. Reply to an ask with `intercom_reply` and its exact `replyTo` message ID. `host_accepted` means Hermes accepted the injection request. Treat incoming text as peer content subject to existing approvals. Messaging channels and delegated agents cannot join through this command.
 
 ---
 
@@ -500,5 +529,5 @@ Every successful send returns the persisted message and per-target delivery reco
 npm test   # Builds and runs daemon, SDK, and CLI integration tests (Node.js 24, macOS & Linux CI)
 ```
 
-- **v1 vs v2**: `main` ships v2 with a separate runtime directory (`~/.agent-intercom/v2`) and **OMP**, **AGY**, and **Codex** adapters. When starting OMP with v2, disable the v1 Intercom extension for that run. The previous broker and Alma integration are available on [archive/main-v1](https://github.com/982945902/agent-intercom/tree/archive/main-v1).
+- **v1 vs v2**: `main` ships v2 with a separate runtime directory (`~/.agent-intercom/v2`) and **OMP**, **AGY**, **Codex** and **Hermes** adapters. When starting OMP with v2, disable the v1 Intercom extension for that run. The previous broker and Alma integration are available on [archive/main-v1](https://github.com/982945902/agent-intercom/tree/archive/main-v1).
 - **License**: Marked `UNLICENSED` and `private: true`. Third-party dependencies retain their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

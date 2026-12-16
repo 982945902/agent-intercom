@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1855,6 +1856,57 @@ test('startup archives stale offline sessions and preserves history and resume i
     assert.deepEqual((await restarted.listSessions({ online: true })).map(session => session.id), [stale.id]);
   } finally {
     for (const connection of connections) connection.close();
+    await server?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('Hermes binds tools to one session and keeps host admission separate from tool responses', { timeout: 10000 }, async () => {
+  const directory = await mkdtemp('/tmp/intercom-test-');
+  const bridge = fileURLToPath(new URL('../dist/packages/adapters/hermes/bridge.js', import.meta.url));
+  let server, peer, child;
+  try {
+    server = await startDaemon(directory);
+    const control = createLocalControlSdk(directory);
+    const inbox = [];
+    peer = await connect(directory, 'omp', 'writer', inbox);
+    const writer = await peer.sdk.sessionStatus();
+    child = spawn(process.execPath, [bridge, 'profile', 'conversation', directory], { env: server.env });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const read = async () => JSON.parse((await lines.next()).value);
+    const write = frame => child.stdin.write(`${JSON.stringify(frame)}\n`);
+    write({ id: 'status', name: 'intercom_status', args: { sessionId: writer.id } });
+    const { result: hermes } = await read();
+    assert.equal(hermes.adapterKind, 'hermes');
+    assert.equal(hermes.nativeSessionId, 'conversation');
+    assert.notEqual(hermes.id, writer.id);
+    write({ id: 'admin', name: 'createGroup', args: { name: 'forbidden' } });
+    assert.equal((await read()).error.code, 'INVALID_REQUEST');
+    write({ id: 'question', name: 'intercom_ask', args: { to: writer.id, text: 'Ready?', timeoutMs: 5000 } });
+    const question = await eventually(() => inbox[0]);
+    const note = await peer.sdk.send({ to: hermes.id, text: 'While waiting' });
+    const incoming = await read();
+    assert.ok(incoming.text.includes(`Message ID: ${note.message.id}`));
+    assert.equal(incoming.deliveryId, note.deliveries[0].id);
+    const delivery = async record => (await control.getMessage({ messageId: record.message.id })).deliveries[0];
+    assert.equal((await delivery(note)).state, 'adapter_received');
+    write({ deliveryId: incoming.deliveryId, state: 'rejected' });
+    await eventually(async () => (await delivery(note)).state === 'rejected');
+    await peer.sdk.reply({ replyTo: question.id, text: 'Yes' });
+    const answer = await read();
+    assert.equal(answer.id, 'question');
+    assert.equal(answer.result.reply.text, 'Yes');
+    const next = await peer.sdk.send({ to: hermes.id, text: 'Accepted' });
+    write({ deliveryId: (await read()).deliveryId, state: 'host_accepted' });
+    await eventually(async () => (await delivery(next)).state === 'host_accepted');
+    assert.equal((await delivery(next)).source, 'hermes');
+    const exit = once(child, 'exit');
+    child.stdin.end();
+    assert.equal((await exit)[0], 0);
+    await eventually(async () => !(await peer.sdk.listPeers()).some(p => p.id === hermes.id));
+  } finally {
+    child?.kill();
+    peer?.close();
     await server?.close();
     await rm(directory, { recursive: true, force: true });
   }

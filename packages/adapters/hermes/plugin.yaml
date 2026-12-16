@@ -1,0 +1,7 @@
+name: agent-intercom
+version: 1.0.0
+description: Join local Agent Intercom conversations with /intercom [alias].
+kind: standalone
+provides_hooks:
+  - on_session_reset
+  - on_session_finalize
