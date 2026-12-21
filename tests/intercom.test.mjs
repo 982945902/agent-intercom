@@ -1995,6 +1995,40 @@ test('OMP acknowledges native admission before the turn finishes and shows late 
     assert.equal((await control.getMessage({ messageId: reply.message.id })).related.id, ask.id);
     const history = await tools.get('intercom_history').execute('test', { query: ask.id }, undefined, undefined, ctx);
     assert.deepEqual(history.details.messages.map(m => m.id), [reply.message.id, ask.id]);
+
+    const prepare = command => handlers.get('tool_call')({ toolName: 'bash', input: { command, timeout: 15 } })?.input;
+    const one = `intercom_ask "$peer" 'question & detail' --timeoutMs 5000`;
+    assert.deepEqual(prepare(`${one} &`), { command: one, timeout: 15 });
+    for (const script of [one, `echo ok\n${one} &`, `${one} && echo ok &`, `${one} > file &`, `intercom_ask "$(echo test)" text &`]) {
+      assert.equal(prepare(script), undefined);
+    }
+    const pair = prepare('intercom_ask x first &\nintercom_ask y second &');
+    const bash = `intercom_ask() { if [[ $2 == first ]]; then read -r reply < "$barrier"; echo "$reply"; return 17; fi; echo released > "$barrier"; echo second; }`;
+    const barrier = join(directory, 'barrier');
+    execFileSync('mkfifo', [barrier]);
+    await assert.rejects(run('/bin/bash', ['-c', `${bash}\n${pair.command}`], { timeout: 2000, env: { barrier } }), error => {
+      assert.equal(error.code, 17);
+      assert.deepEqual(error.stdout.trim().split('\n').sort(), ['released', 'second']);
+      return true;
+    });
+    const nativeAsk = tools.get('intercom_ask');
+    const firstAsk = nativeAsk.execute('first-ask', {
+      to: recipient, text: 'First concurrent ask', timeoutMs: 5000,
+    }, undefined, undefined, ctx);
+    const secondAsk = nativeAsk.execute('second-ask', {
+      to: recipient, text: 'Second concurrent ask', timeoutMs: 5000,
+    }, undefined, undefined, ctx);
+    const results = Promise.allSettled([firstAsk, secondAsk]);
+    const firstQuestion = await eventually(() => inbox.find(message => message.text === 'First concurrent ask'));
+    const secondQuestion = await eventually(() => inbox.find(message => message.text === 'Second concurrent ask'));
+    const secondAnswer = await peer.sdk.reply({ replyTo: secondQuestion.id, text: 'Second answer' });
+    const firstAnswer = await peer.sdk.reply({ replyTo: firstQuestion.id, text: 'First answer' });
+    const answers = await results;
+    assert.deepEqual(answers.map(result => result.status), ['fulfilled', 'fulfilled']);
+    assert.deepEqual(answers.map(result => [result.value.details.request.id, result.value.details.reply.id]), [
+      [firstQuestion.id, firstAnswer.message.id],
+      [secondQuestion.id, secondAnswer.message.id],
+    ]);
     const execute = async (name, args) => (await tools.get(name).execute('test', args, undefined, undefined, ctx)).details;
     assert.ok((await execute('intercom_inbox', {})).messages.some(m => m.id === reply.message.id));
     assert.deepEqual(await execute('intercom_mark_read', { messageIds: [reply.message.id] }), { marked: 1 });

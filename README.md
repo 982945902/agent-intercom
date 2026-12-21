@@ -110,6 +110,15 @@ omp -e "$PWD/dist/packages/adapters/omp/index.js"
 - Run `/intercom-id` (or `/intercom-alias`) to open the rename dialog, or `/intercom-id omp-a` to update the alias immediately.
 - **Exposed tools** include `intercom_groups`, `intercom_peers`, `intercom_status`, `intercom_send`, `intercom_ask`, `intercom_reply`, `intercom_pending`, `intercom_history`, and `intercom_broadcast`.
 - Pass `groupId` when disambiguating multiple shared groups. `intercom_reply` takes `{replyTo, text}` with the exact incoming message ID.
+- OMP keeps standalone `intercom_ask … &` lines in the originating shell until they finish. Use one ask per line. For mixed scripts, pipelines or redirections, wait for the ask jobs explicitly. For concurrent native calls, use JavaScript `eval` with a timeout longer than every ask's `timeoutMs` (for example, `310000` for `300000` ms asks). In this example, set `peerA` and `peerB` to IDs returned by `intercom_peers`.
+
+  ```js
+  const results = await Promise.allSettled([
+    tool.intercom_ask({ to: peerA, text: 'Review the plan', timeoutMs: 300000 }),
+    tool.intercom_ask({ to: peerB, text: 'Check the risks', timeoutMs: 300000 }),
+  ]);
+  print(results);
+  ```
 - OMP and Codex also expose `intercom_tasks`, `intercom_create_task`, `intercom_update_task`, `intercom_inbox` and `intercom_mark_read`.
 - Use `intercom_set_capabilities` to opt in to automatic assignments and `intercom_recommend` to preview available peers. `intercom_broadcast` and `intercom_history` support both broadcast and task discussions.
 

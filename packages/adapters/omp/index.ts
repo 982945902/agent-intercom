@@ -29,6 +29,7 @@ interface OmpContext {
 }
 
 interface OmpApi {
+  on(event: 'tool_call', handler: (event: {toolName: string; input: Record<string, unknown>}) => {input: Record<string, unknown>} | undefined): void;
   on(event: SessionEvent, handler: (event: unknown, ctx: OmpContext) => void): void;
   on(event: 'message_end', handler: (event: OmpMessageEvent, ctx: OmpContext) => void): void;
   registerTool(tool: OmpTool): void;
@@ -221,7 +222,30 @@ export default function intercomExtension(omp: OmpApi): void {
   omp.registerCommand('intercom-id', aliasCommand);
   omp.registerCommand('intercom-alias', aliasCommand);
 
-  registerIntercomTools(tool => omp.registerTool(tool), sessionSdk);
+  // OMP cancels a tool dispatched before its originating bash run settles.
+  // Only join a complete list of standalone asks. Never wait on unrelated jobs
+  // or rewrite pipelines, control flow, redirections or shell substitutions.
+  omp.on('tool_call', event => {
+    if (event.toolName !== 'bash') return;
+    const { command } = event.input;
+    if (typeof command !== 'string' || !command.includes('intercom_ask') || !command.trimEnd().endsWith('&')) return;
+    const lines = command.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const ask = /^intercom_ask(?:[ \t]+(?:'[^']*'|"[^"`\\]*"|[\w.$:/=-]+))+[ \t]*&$/;
+    if (!lines.every(line => ask.test(line) && !line.includes('$('))) return;
+    const calls = lines.map(line => line.slice(0, -1).trimEnd());
+    const joined = calls.length === 1 ? calls[0] : [
+      '(', ...calls.map((call, i) => `${call} & ask_pid_${i}=$!`), 'ask_rc=0',
+      ...calls.map((_, i) => `wait "$ask_pid_${i}" || ask_rc=$?`), 'exit "$ask_rc"', ')',
+    ].join('\n');
+    return { input: { ...event.input, command: joined } };
+  });
+
+  registerIntercomTools(tool => {
+    if (tool.name === 'intercom_ask') {
+      tool.description += ' OMP joins standalone background asks (one per line). For concurrent asks in scripts use eval JavaScript with Promise.allSettled and tool.intercom_ask({to, text, timeoutMs}). Set the outer timeout longer than timeoutMs.';
+    }
+    omp.registerTool(tool);
+  }, sessionSdk);
 }
 
 export type { OmpContext };
