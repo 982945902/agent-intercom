@@ -98,6 +98,14 @@ export interface Task {
   note: string;
   checkpoint: string;
   artifactAvailable: boolean;
+  handoff?: {
+    fromSessionId: string;
+    toSessionId: string;
+    requestedBy: string;
+    sourceVersion: number;
+    createdAt: number;
+    context?: { checkpoint: string; evidenceSummary: string };
+  };
   result: string;
   version: number;
   createdAt: number;
@@ -305,7 +313,8 @@ const workflowFilters = z.object({
 });
 const updateTask = z.object({
   taskId: id, version: z.number().int().positive(), clientRequestId: id.optional(),
-  action: z.enum(['claim', 'progress', 'submit', 'accept', 'return', 'fail', 'retry', 'schedule', 'cancel']),
+  action: z.enum(['claim', 'progress', 'submit', 'accept', 'return', 'fail', 'retry', 'schedule', 'cancel', 'handoff']),
+  evidenceSummary: z.string().trim().min(1).max(2048).optional(),
   progress: z.number().int().min(0).max(99).optional(), note: taskText.optional(), result: taskText.optional(),
   checkpoint: z.string().trim().min(1).max(2048).optional(),
   assigneeId: id.optional(), usage: modelUsage.optional(),
@@ -313,7 +322,9 @@ const updateTask = z.object({
   .refine(v => v.action === 'progress' || v.checkpoint === undefined, 'Only progress accepts a checkpoint')
   .refine(v => (v.action === 'submit') === (v.result !== undefined), 'Only submit requires a result')
   .refine(v => !v.usage || ['submit', 'fail', 'accept', 'return'].includes(v.action), 'Report usage on a result or verdict')
-  .refine(v => v.action === 'retry' || !v.assigneeId, 'Only retry can select a new assignee')
+  .refine(v => ['retry', 'handoff'].includes(v.action) || !v.assigneeId, 'Only retry and handoff can select a new assignee')
+  .refine(v => (v.action === 'handoff') === (v.evidenceSummary !== undefined), 'Only handoff requires an evidence summary')
+  .refine(v => v.action !== 'handoff' || (v.assigneeId && v.note === undefined), 'Handoff requires an assignee and uses evidenceSummary for context')
   .refine(v => v.action !== 'schedule' || !v.note, 'Schedule takes no note')
   .refine(v => !['return', 'fail'].includes(v.action) || v.note, 'Include a note for return or fail');
 

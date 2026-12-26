@@ -384,7 +384,10 @@ function assignReviewer(store: Store, flow: Workflow, owner: StoredSession, step
   notify: Notification, workers: Workers) {
   const { groupId } = flow;
   const { requiredSkills } = step.review!;
-  const [peer] = recommend(store, owner, { groupId, requiredSkills, limit: 1 }, id => id !== step.assigneeId && online(id));
+  const formerWorkers = new Set(store.db.prepare('SELECT from_id FROM task_handoffs WHERE task_id = ?')
+    .all(step.taskId).map(row => String(row.from_id)));
+  const [peer] = recommend(store, owner, { groupId, requiredSkills, limit: 1 },
+    id => id !== step.assigneeId && !formerWorkers.has(id) && online(id));
   const worker = peer ? undefined : workers.reserve(flow, requiredSkills, step.workerProfile);
   const target = peer ?? worker;
   if (!target) return false;

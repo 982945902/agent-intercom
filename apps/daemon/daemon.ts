@@ -270,6 +270,10 @@ export class Daemon {
   }
   private mutateTask(sender: StoredSession, args: Parameters<'createTask' | 'updateTask'>) {
     return this.coordinate(send => changeTask(this.store, sender, args, this.online, (changed, to) => {
+      if ('action' in args && args.action === 'handoff') {
+        send(sender, changed.groupId, to, `Task ${changed.id} was handed off to you at v${changed.version}. Read the task for handoff context, then claim it to continue.`);
+        return;
+      }
       const text = [`Task ${changed.id} · ${changed.state} · v${changed.version}`, changed.title,
         changed.requiredSkills.length ? `Required skills: ${changed.requiredSkills.join(', ')}` : '',
         changed.state === 'assigned' ? changed.description : '', changed.note,

@@ -8,7 +8,7 @@ const columns = `id, group_id AS groupId, creator_id AS creatorId, assignee_id A
   EXISTS (SELECT 1 FROM task_artifacts WHERE task_id = tasks.id) AS artifactAvailable,
   version, created_at AS createdAt, updated_at AS updatedAt`;
 
-export function listTasks(store: Store, input: Parameters<'tasks'>, actor?: StoredSession): Results['tasks'] {
+export function listTasks(store: Store, input: Parameters<'tasks'>, actor?: StoredSession, includeHandoff = true): Results['tasks'] {
   const { groupId, taskId, state, before = Number.MAX_SAFE_INTEGER, limit = 20 } = input;
   const where = ['seq < ?'];
   const values: (number | string)[] = [before];
@@ -26,13 +26,27 @@ export function listTasks(store: Store, input: Parameters<'tasks'>, actor?: Stor
   let last = 0;
   // A task may contain several long, JSON-escaped fields. Bound session responses just like history pages.
   let remaining = store.pageBytes;
+  const latestHandoff = includeHandoff ? store.db.prepare(`SELECT from_id AS fromSessionId, to_id AS toSessionId,
+    requested_by AS requestedBy, source_version AS sourceVersion, created_at AS createdAt,
+    CASE WHEN revoked = 0 AND to_id = ? THEN checkpoint END AS checkpoint,
+    CASE WHEN revoked = 0 AND to_id = ? THEN evidence_summary END AS evidenceSummary
+    FROM task_handoffs WHERE task_id = ? ORDER BY source_version DESC LIMIT 1`) : undefined;
   for (const { seq, requiredSkills, artifactAvailable, ...fields } of rows) {
-    const row = { ...fields, artifactAvailable: Boolean(artifactAvailable), requiredSkills: JSON.parse(String(requiredSkills)) };
+    const row = { ...fields, artifactAvailable: Boolean(artifactAvailable), requiredSkills: JSON.parse(String(requiredSkills)) } as unknown as Task;
+    const recipient = actor?.id === row.assigneeId ? actor.id : null;
+    const handoff = latestHandoff?.get(recipient, recipient, row.id);
+    if (handoff) {
+      const { checkpoint, evidenceSummary, ...lineage } = handoff;
+      row.handoff = lineage as unknown as NonNullable<Task['handoff']>;
+      if (typeof checkpoint === 'string' && typeof evidenceSummary === 'string') {
+        row.handoff.context = { checkpoint, evidenceSummary };
+      }
+    }
     if (tasks.length === limit || (actor && (remaining -= Buffer.byteLength(JSON.stringify(row)) + 1) < 0)) {
       return { tasks, nextBefore: last };
     }
     last = Number(seq);
-    tasks.push(row as unknown as Task);
+    tasks.push(row);
   }
   return { tasks, nextBefore: null };
 }
@@ -127,6 +141,11 @@ function advance(task: Task, actorId: string, input: Parameters<'updateTask'>, s
       task.result = '';
       task.progress = 0;
       break;
+    case 'handoff':
+      requireStep(worker || creator, 'in_progress', 'failed');
+      task.assigneeId = input.assigneeId!;
+      task.state = 'assigned';
+      break;
     case 'cancel':
       requireStep(creator, 'open', 'assigned', 'in_progress', 'review', 'failed');
       task.state = 'cancelled';
@@ -167,7 +186,7 @@ type Mutation = Parameters<'createTask'> | Parameters<'updateTask'>;
 // Run the state change and its directed notification in one transaction, including the idempotency record.
 export function changeTask(store: Store, actor: StoredSession, input: Mutation, online: Online,
   notify: (task: Task, to: string) => void): Task {
-  const current = 'taskId' in input ? listTasks(store, { taskId: input.taskId }, actor).tasks[0] : undefined;
+  const current = 'taskId' in input ? listTasks(store, { taskId: input.taskId }, actor, false).tasks[0] : undefined;
   if ('taskId' in input && !current) throw new IntercomError('TASK_NOT_FOUND', 'Task not found in your groups');
   if (current && actor.id === dashboardId && current.creatorId !== dashboardId) {
     throw new IntercomError('TASK_FORBIDDEN', 'Only Dashboard submissions can be reviewed here');
@@ -198,7 +217,8 @@ export function changeTask(store: Store, actor: StoredSession, input: Mutation, 
       const metered = verdict || input.action === 'submit' || input.action === 'fail';
       const budget = step?.budget ? JSON.parse(String(step.budget)) : null;
       if (step) {
-        if (!(step.review && verdict) && !['claim', 'progress', 'submit', 'fail'].includes(input.action)) {
+        const peerHandoff = input.action === 'handoff' && task.state === 'in_progress' && !step.worker_profile;
+        if (!peerHandoff && !(step.review && verdict) && !['claim', 'progress', 'submit', 'fail'].includes(input.action)) {
           throw new IntercomError('WORKFLOW_MANAGED', 'Cancel the workflow to stop its steps. Completed steps cannot be reopened');
         }
         if (Number(step.deadline) <= Date.now()) throw new IntercomError('STEP_TIMED_OUT', 'The deadline for this step has passed');
@@ -209,7 +229,35 @@ export function changeTask(store: Store, actor: StoredSession, input: Mutation, 
           throw new IntercomError('TASK_FORBIDDEN', 'Reviewers must accept or return the result');
         }
       } else if (input.usage) throw new IntercomError('INVALID_REQUEST', 'Only workflow tasks take usage');
+      const previousOwner = task.assigneeId;
+      const previousState = task.state;
       advance(task, actor.id, input, schedule, step?.reviewer as string | null | undefined);
+      checkAssignee(store, groupId, task.creatorId, input.assigneeId);
+      if (input.action === 'handoff') {
+        if (!previousOwner || !task.checkpoint) {
+          throw new IntercomError('INVALID_TASK_STATE', 'Handoff requires a recorded checkpoint and an existing owner');
+        }
+        if (actor.id !== previousOwner && previousState === 'in_progress' && online(previousOwner)) {
+          throw new IntercomError('TASK_FORBIDDEN', 'An online worker must initiate handoff of their active task');
+        }
+        if (task.assigneeId === previousOwner) throw new IntercomError('SELF_TARGET', 'Handoff requires a different worker');
+        const target = store.session(task.assigneeId!);
+        if (!target || target.adapterKind === 'service' || !online(target.id)) {
+          throw new IntercomError('NO_ELIGIBLE_PEER', 'Choose an online worker in the task group');
+        }
+        if (step && (target.activeTasks >= target.capacity || !requiredSkills.every(skill => target.skills.includes(skill)))) {
+          throw new IntercomError('NO_ELIGIBLE_PEER', 'Choose a worker with the workflow step’s required skills and a free slot');
+        }
+        store.db.prepare(`INSERT INTO task_handoffs(task_id, source_version, from_id, to_id, requested_by, created_at, checkpoint, evidence_summary)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(task.id, input.version, previousOwner, target.id, actor.id,
+            task.updatedAt, task.checkpoint, input.evidenceSummary!);
+        task.handoff = { fromSessionId: previousOwner, toSessionId: target.id, requestedBy: actor.id,
+          sourceVersion: input.version, createdAt: task.updatedAt };
+        task.result = '';
+      }
+      if (['retry', 'schedule', 'cancel'].includes(input.action)) {
+        store.db.prepare('UPDATE task_handoffs SET revoked = 1 WHERE task_id = ? AND revoked = 0').run(task.id);
+      }
       if (step) {
         if (task.state === 'review' && !step.review) task.state = 'done';
         if (task.state === 'review' && task.creatorId === dashboardId) {
@@ -222,7 +270,6 @@ export function changeTask(store: Store, actor: StoredSession, input: Mutation, 
           .run(task.updatedAt, Number(metered), step.id);
         store.event('workflow', { workflowId: String(step.id), groupId, taskId: task.id, state: 'running', detail: action });
       }
-      checkAssignee(store, groupId, task.creatorId, input.assigneeId);
       managed = Boolean(step);
       store.db.prepare(`UPDATE tasks SET assignee_id = ?, state = ?, progress = ?, note = ?, result = ?, checkpoint = ?, version = ?, updated_at = ?
         WHERE id = ?`).run(task.assigneeId, task.state, task.progress, task.note, task.result, task.checkpoint, task.version, task.updatedAt, task.id);
@@ -243,7 +290,8 @@ export function changeTask(store: Store, actor: StoredSession, input: Mutation, 
     store.event('task', { taskId: task.id, groupId, sessionId: actor.id, state: task.state,
       detail: 'checkpoint' in input && input.checkpoint !== undefined ? 'checkpoint' : action });
     const to = task.creatorId === actor.id ? task.assigneeId : task.creatorId;
-    if (to && action !== 'progress' && !managed) notify(task, to);
+    if (action === 'handoff') notify(task, task.assigneeId!);
+    else if (to && action !== 'progress' && !managed) notify(task, to);
     return task;
   });
   saved.requiredSkills ??= [];
@@ -253,6 +301,8 @@ export function changeTask(store: Store, actor: StoredSession, input: Mutation, 
 }
 
 export function leaveTasks(store: Store, groupId: string, sessionId: string) {
+  store.db.prepare(`UPDATE task_handoffs SET revoked = 1 WHERE to_id = ? AND revoked = 0
+    AND task_id IN (SELECT id FROM tasks WHERE group_id = ?)`).run(sessionId, groupId);
   const interrupted = store.db.prepare(`SELECT t.id FROM tasks t JOIN workflow_steps s ON s.task_id = t.id
     WHERE t.group_id = ? AND ? IN (t.creator_id, t.assignee_id, s.reviewer_id)
       AND (t.state = 'in_progress' OR (t.state = 'review' AND s.reviewer_id <> ?))`).all(groupId, sessionId, dashboardId);
@@ -269,5 +319,8 @@ export function leaveTasks(store: Store, groupId: string, sessionId: string) {
       AND NOT (state = 'failed' AND EXISTS (SELECT 1 FROM workflow_steps WHERE task_id = tasks.id))
       AND NOT EXISTS (SELECT 1 FROM workflow_attempts WHERE task_id = tasks.id) RETURNING id, state`)
     .all(sessionId, Date.now(), groupId, sessionId, sessionId);
-  for (const row of rows) store.event('task', { groupId, sessionId, taskId: String(row.id), state: String(row.state), detail: 'membership_changed' });
+  for (const row of rows) {
+    store.db.prepare('UPDATE task_handoffs SET revoked = 1 WHERE task_id = ? AND revoked = 0').run(row.id);
+    store.event('task', { groupId, sessionId, taskId: String(row.id), state: String(row.state), detail: 'membership_changed' });
+  }
 }

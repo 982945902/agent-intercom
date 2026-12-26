@@ -40,6 +40,8 @@ Run from Antigravity's run_command
     Only progress on an in_progress task accepts --checkpoint for handoff notes or deliverable references.
   agy update-task TASK_ID schedule --version N [--client-request-id ID]
     Automatically assign an open or failed task you created to an available peer with all required skills.
+  agy update-task TASK_ID handoff --version N --assignee SESSION_ID --evidence-summary TEXT [--client-request-id ID]
+    Transfer a task with a recorded checkpoint. The recipient reads the context with tasks --task-id TASK_ID and claims it.
   agy task-artifact TASK_ID
     Read baseCommit and patch when artifactAvailable is true, or use the workflow step's artifactTaskId.
   agy workflows [--group GROUP_ID] [--state STATE] [--workflow-id WORKFLOW_ID] [--before CURSOR] [--limit COUNT]
@@ -128,6 +130,7 @@ const options = {
   expected: { type: 'string', multiple: true },
   'operation-id': { type: 'string' },
   'client-request-id': { type: 'string' },
+  'evidence-summary': { type: 'string' },
   'timeout-ms': { type: 'string' },
   name: { type: 'string' },
   before: { type: 'string' },
@@ -293,13 +296,13 @@ async function run(argv: string[], signal: AbortSignal): Promise<Value> {
         };
         break;
       case 'update-task':
-        allow('version', 'progress', 'checkpoint', 'note', 'result', 'assignee', 'usage', 'client-request-id');
+        allow('version', 'progress', 'checkpoint', 'note', 'result', 'assignee', 'usage', 'client-request-id', 'evidence-summary');
         count(args, 2);
         if (!values.version) throw new IntercomError('INVALID_REQUEST', 'update-task requires --version');
         input = {
           taskId: args[0], action: args[1], version: integer(values.version, '--version'),
           progress: integer(values.progress, '--progress'), checkpoint: values.checkpoint, note: values.note, result: values.result,
-          usage: jsonOption(values.usage, '--usage'),
+          usage: jsonOption(values.usage, '--usage'), evidenceSummary: values['evidence-summary'],
           assigneeId: values.assignee, clientRequestId: values['client-request-id'],
         };
         break;

@@ -1373,6 +1373,110 @@ test('group tasks serialize competing claims and reserve acceptance for the crea
   }
 });
 
+test('explicit task handoff transfers checkpoint context only to the new owner', { timeout: 15000 }, async () => {
+  const directory = await mkdtemp('/tmp/intercom-test-');
+  const sessions = [];
+  let server;
+  const joinWorker = async (name, notices = []) => {
+    const session = await connect(directory, 'omp', name, notices);
+    sessions.push(session);
+    return { ...session, id: (await session.sdk.sessionStatus()).id };
+  };
+  try {
+    server = await startDaemon(directory);
+    const control = createLocalControlSdk(directory);
+    const notices = [];
+    const [creator, first, next, observer, outsider] = await Promise.all([
+      joinWorker('Creator'), joinWorker('Original worker'), joinWorker('Successor', notices),
+      joinWorker('Observer'), joinWorker('Outsider'),
+    ]);
+    const { group } = await control.createGroup({ name: 'Handoff', sessionIds: [creator.id, first.id, next.id, observer.id] });
+    const task = await creator.sdk.createTask({ groupId: group.id, title: 'Inspect routing', assigneeId: first.id });
+    const update = (session, current, action, fields = {}) => session.sdk.updateTask({
+      taskId: task.id, version: current.version, action, ...fields,
+    });
+    const active = await update(first, task, 'claim');
+    const evidenceSummary = 'Private summary of the last routing trace';
+    const transfer = { assigneeId: next.id, evidenceSummary, clientRequestId: 'handoff-1' };
+    await assert.rejects(update(first, active, 'handoff', transfer), { code: 'INVALID_TASK_STATE' });
+    const checkpoint = 'Routing inspected, retry the pending request';
+    const progress = await update(first, active, 'progress', { progress: 40, checkpoint });
+    await assert.rejects(update(observer, progress, 'handoff', transfer), { code: 'TASK_FORBIDDEN' });
+    await assert.rejects(update(creator, progress, 'handoff', transfer), { code: 'TASK_FORBIDDEN' });
+    await assert.rejects(update(first, progress, 'handoff', { ...transfer, assigneeId: outsider.id }), { code: 'PEER_NOT_FOUND' });
+    await assert.rejects(update(first, active, 'handoff', transfer), { code: 'TASK_VERSION_CONFLICT' });
+    const assigned = await update(first, progress, 'handoff', transfer);
+    assert.deepEqual(await update(first, progress, 'handoff', transfer), assigned);
+    assert.deepEqual([assigned.id, assigned.state, assigned.assigneeId, assigned.progress], [task.id, 'assigned', next.id, 40]);
+    assert.equal(assigned.handoff.fromSessionId, first.id);
+    assert.equal(assigned.handoff.sourceVersion, progress.version);
+    assert.equal(assigned.handoff.context, undefined);
+    const read = async session => (await session.sdk.tasks({ taskId: task.id })).tasks[0];
+    assert.deepEqual((await read(next)).handoff.context, { checkpoint, evidenceSummary });
+    for (const session of [first, observer, creator]) assert.equal((await read(session)).handoff.context, undefined);
+    assert.equal(await read(outsider), undefined);
+    assert.equal((await control.listTasks({ taskId: task.id })).tasks[0].handoff.context, undefined);
+    const notice = await eventually(() => notices.find(message => message.text.includes('was handed off to you')));
+    assert.equal(notice.text.includes(evidenceSummary), false);
+    assert.equal(notice.text.includes(checkpoint), false);
+    await assert.rejects(update(first, progress, 'submit', { result: 'Stale result' }), { code: 'TASK_VERSION_CONFLICT' });
+    await assert.rejects(update(first, assigned, 'claim'), { code: 'TASK_FORBIDDEN' });
+    const claimed = await update(next, assigned, 'claim');
+    next.close();
+    await eventually(async () => (await control.listSessions({ online: false })).some(session => session.id === next.id));
+    const resumed = await update(creator, claimed, 'handoff', { assigneeId: observer.id, evidenceSummary: 'Successor disconnected' });
+    assert.equal(resumed.handoff.fromSessionId, next.id);
+    assert.equal(resumed.handoff.requestedBy, creator.id);
+    assert.equal((await read(observer)).handoff.context.evidenceSummary, 'Successor disconnected');
+    const continuing = await update(observer, resumed, 'claim');
+    assert.equal(continuing.progress, 40);
+    const submitted = await update(observer, continuing, 'submit', { result: 'Routing verified' });
+    assert.equal((await update(creator, submitted, 'accept')).state, 'done');
+    const db = new DatabaseSync(join(directory, 'intercom.sqlite'));
+    try {
+      const lineage = db.prepare('SELECT source_version, from_id, to_id FROM task_handoffs WHERE task_id = ? ORDER BY source_version').all(task.id);
+      assert.deepEqual(lineage.map(row => [row.source_version, row.from_id, row.to_id]), [
+        [progress.version, first.id, next.id], [claimed.version, next.id, observer.id],
+      ]);
+    } finally { db.close(); }
+
+    await observer.sdk.setCapabilities({ skills: ['route', 'review'] });
+    const flow = await creator.sdk.createWorkflow({ groupId: group.id, goal: 'Review the routing fix', steps: [
+      { key: 'fix', title: 'Fix routing', requiredSkills: ['route'], review: { requiredSkills: ['review'] } },
+    ] });
+    const readStep = async () => (await creator.sdk.workflows({ workflowId: flow.id })).workflows[0].steps[0];
+    const step = await eventually(async () => {
+      const current = await readStep();
+      return current.state === 'assigned' ? current : null;
+    });
+    assert.equal(step.assigneeId, observer.id);
+    const updateStep = (session, version, action, fields = {}) => session.sdk.updateTask({ taskId: step.taskId, version, action, ...fields });
+    const working = await updateStep(observer, step.taskVersion, 'claim');
+    const checked = await updateStep(observer, working.version, 'progress', { progress: 25, checkpoint });
+    const stepHandoff = { assigneeId: first.id, evidenceSummary };
+    await assert.rejects(updateStep(observer, checked.version, 'handoff', stepHandoff), { code: 'NO_ELIGIBLE_PEER' });
+    await first.sdk.setCapabilities({ skills: ['route'] });
+    const replacement = await updateStep(observer, checked.version, 'handoff', stepHandoff);
+    const nextStep = await readStep();
+    assert.deepEqual([nextStep.taskId, nextStep.attempt, nextStep.deadlineAt, nextStep.assigneeId],
+      [step.taskId, step.attempt, step.deadlineAt, first.id]);
+    const executing = await updateStep(first, replacement.version, 'claim');
+    await updateStep(first, executing.version, 'submit', { result: 'Fixed routing' });
+    await control.addGroupMembers({ groupId: group.id, sessionIds: [outsider.id] });
+    await outsider.sdk.setCapabilities({ skills: ['review'] });
+    const review = await eventually(async () => {
+      const current = await readStep();
+      return current.reviewerId ? current : null;
+    });
+    assert.equal(review.reviewerId, outsider.id);
+    await updateStep(outsider, review.taskVersion, 'accept');
+  } finally {
+    for (const session of sessions) session.close();
+    await server?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('offline delivery persists across restart, expires on removal, and advances only after a receipt', { timeout: 15000 }, async () => {
   const directory = await mkdtemp('/tmp/intercom-test-');
   let server;
@@ -1824,7 +1928,7 @@ test('startup archives stale offline sessions and preserves history and resume i
       db.exec('DROP TABLE worker_jobs; DROP TABLE workflow_templates');
       db.exec('DROP TABLE group_memories; DROP TABLE workflow_attempts');
       db.exec('DROP TABLE workflow_steps; DROP TABLE workflows');
-      db.exec('DROP TABLE task_artifacts');
+      db.exec('DROP TABLE task_handoffs; DROP TABLE task_artifacts');
       db.exec(`DROP INDEX messages_thread; DROP INDEX messages_task;
         ALTER TABLE messages DROP COLUMN task_id; ALTER TABLE messages DROP COLUMN thread_id;
         ALTER TABLE sessions DROP COLUMN skills; ALTER TABLE sessions DROP COLUMN capacity`);
@@ -2130,6 +2234,7 @@ test('AGY session commands require the agy namespace', { timeout: 10000 }, async
       ['revise-workflow', 'sample', '--revision', '1', '--add-steps', '[{"key":"b","title":"Build","developmentProfile":"local"}]',
         '--dependencies', '[{"stepKey":"next","dependsOn":["b"]}]', '--reassign', '{"stepKey":"a","attempt":1,"assigneeId":"other"}'],
       ['task-artifact', 'sample'], ['update-task', 'sample', 'progress', '--version', '2', '--progress', '40', '--checkpoint', 'Next run tests'],
+      ['update-task', 'sample', 'handoff', '--version', '2', '--assignee', 'peer', '--evidence-summary', 'Last check passed'],
       ['retry-workflow-step', 'sample', 'check', '--attempt', '1', '--assignee', 'peer'],
       ['worker-profiles', '--group', 'default'], ['workflow-templates', '--group', 'default'],
       ['save-workflow-template', 'sample', 'Check'],
@@ -2148,6 +2253,7 @@ test('AGY session commands require the agy namespace', { timeout: 10000 }, async
       ['revise-workflow', 'sample'], ['revise-workflow', 'sample', '--revision', '2'],
       ['revise-workflow', 'sample', '--revision', '1', '--dependencies', '{'], ['task-artifact'],
       ['update-task', 'sample', 'claim', '--version', '1', '--checkpoint', 'Not running'],
+      ['update-task', 'sample', 'handoff', '--version', '1', '--assignee', 'peer'],
       ['worker-profiles'], ['workflow-templates'], ['save-workflow-template', 'sample'],
       ['run-workflow-template', 'research', 'Check', '--group', 'default', '--budget', '{"maxModelCalls":0}'],
       ['create-workflow', 'Check', '--group', 'default', '--worker-profiles', 'writer,writer'],

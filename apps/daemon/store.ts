@@ -208,7 +208,15 @@ export class Store {
       ALTER TABLE workflow_steps ADD COLUMN development_profile TEXT;
       PRAGMA user_version = 10;
     `));
-    else if (schema !== 10) throw new Error(`Unsupported Intercom database schema ${schema}`);
+    if (typeof schema === 'number' && schema >= 0 && schema <= 10) this.atomic(() => this.db.exec(`
+      CREATE TABLE task_handoffs (task_id TEXT NOT NULL REFERENCES tasks(id), source_version INTEGER NOT NULL,
+        from_id TEXT NOT NULL REFERENCES sessions(id), to_id TEXT NOT NULL REFERENCES sessions(id),
+        requested_by TEXT NOT NULL REFERENCES sessions(id), created_at INTEGER NOT NULL, checkpoint TEXT NOT NULL,
+        evidence_summary TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (task_id, source_version)) WITHOUT ROWID;
+      PRAGMA user_version = 11;
+    `));
+    else if (schema !== 11) throw new Error(`Unsupported Intercom database schema ${schema}`);
   }
 
   atomic<T>(work: () => T): T {
