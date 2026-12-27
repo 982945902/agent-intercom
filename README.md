@@ -426,6 +426,19 @@ The named development profile must be enabled for this run and match the step's 
 
 The worker saves the patch **before** checking it. Failure, interruption or rejection can leave an unverified patch. A development retry resumes that patch only if `HEAD` still matches. Inspect the step's `artifactTaskId` and use `sdk.taskArtifact({taskId})`, `intercom_task_artifact` or `intercom agy task-artifact TASK_ID --json` for the base commit and patch. Only current group members can retrieve it. Review the checks and base before applying anything: the worker never updates your checkout or commits the result.
 
+### Run a trusted coding worker in LayerFS
+
+Use a dedicated business group whose members may run commands as the daemon user. This local profile grants OMP host shell and file tools. A host mount isolates Git changes but gives no protection against commands accessing other directories or the network. Treat prompts, dependencies, repository contents and models as trusted. Keep the restricted `development` profile for file-scoped edits.
+
+```json
+{"name":"coding","groupIds":["trusted"],"model":"provider/model","skills":["git"],"concurrency":2,
+ "coding":{"root":"/absolute/layerfs-root","project":"shop/web","trustedHostTools":true}}
+```
+
+Install `layerfs` and `omp` on the daemon PATH. Set `root` to the LayerFS root containing `home`. Prepare `shop/web` on `main` with a clean standalone Git checkout, including a private `.git` directory. Refresh the snapshot when your desired baseline changes. Only include ignored files safe for the worker to read.
+
+Enable `coding` in `workerProfiles` and select `developmentProfile: 'coding'` on the step. Each job forks `main` and mounts its own checkout. Ask the worker to run relevant checks. The daemon collects a cumulative Git patch up to 64 KiB, including local commits and new nonignored files, verifies replay and saves the task artifact before removing the successful workspace and branch. Retries require the same base commit. A failed or interrupted job can retain a recovery branch `intercom-<worker-session-uuid>`. Inspect it before removing it. Restart recovery requires the same profile and LayerFS root.
+
 ### Optional native telemetry
 
 Set `INTERCOM_TELEMETRY_SDK` to an absolute Agent Telemetry TypeScript SDK directory or entry file, or install `@agent-telemetry/sdk` (schema 1.0.0 or 1.1.0). `AGENT_TELEMETRY_ENDPOINT` selects the collector's OTLP logs endpoint. `intercom.native` reports committed message, delivery, ask and task transitions asynchronously, with IDs and status metadata only. It does not export text, arguments, checkpoint contents, patches or paths. Keep this stream separate from read-only collection when counting traffic. An absent SDK or unavailable collector does not block work. The bounded queue can drop reports.
