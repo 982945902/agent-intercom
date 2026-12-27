@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { recoverWorkspace } from './layerfs.js';
 import { IntercomError, systemGroupId, type Parameters, type TaskArtifact, type WorkerProfile, type Workflow } from '../../packages/protocol/index.js';
 import type { Store, StoredSession } from './store.js';
 import { loadWorkerProfiles, runWorker } from './worker-runner.js';
@@ -21,8 +22,8 @@ export class Workers {
       throw new IntercomError('CROSS_GROUP', 'Worker profiles require membership in a business group');
     }
     const count = this.store.db.prepare('SELECT count(*) AS active FROM worker_jobs WHERE profile = ?');
-    return this.profiles.filter(p => p.groupIds.includes(groupId)).map(({ name, skills, sshHost, development, concurrency }) =>
-      ({ name, skills, remote: Boolean(sshHost), development: Boolean(development), concurrency, active: Number(count.get(name)!.active) }));
+    return this.profiles.filter(p => p.groupIds.includes(groupId)).map(({ name, skills, sshHost, development, coding, concurrency }) =>
+      ({ name, skills, remote: Boolean(sshHost), development: Boolean(development || coding), concurrency, active: Number(count.get(name)!.active) }));
   }
 
   validate(groupId: string, names: string[]) {
@@ -37,7 +38,7 @@ export class Workers {
     for (const { developmentProfile: name, requiredSkills } of steps) {
       if (!name) continue;
       const profile = this.profiles.find(p => p.name === name && p.groupIds.includes(groupId));
-      if (!names.includes(name) || !profile?.development || requiredSkills?.some(skill => !profile.skills.includes(skill))) {
+      if (!names.includes(name) || !(profile?.development || profile?.coding) || requiredSkills?.some(skill => !profile.skills.includes(skill))) {
         throw new IntercomError('WORKER_NOT_ALLOWED', 'Enable an authorized development profile with all the required skills');
       }
     }
@@ -49,7 +50,7 @@ export class Workers {
     let chosen;
     for (const name of flow.workerProfiles) {
       const profile = this.profiles.find(p => p.name === name && p.groupIds.includes(flow.groupId));
-      if (!profile || (profile.development ? name : null) !== (development ?? null)
+      if (!profile || (profile.development || profile.coding ? name : null) !== (development ?? null)
         || !skills.every(skill => profile.skills.includes(skill))
         || Number(count.get(name)!.active) >= profile.concurrency) continue;
       chosen = profile.name;
@@ -71,7 +72,10 @@ export class Workers {
 
   // Lost process ownership is never a reason to start the same job again after a daemon restart.
   recover() {
-    for (const row of this.store.db.prepare('SELECT session_id, task_id FROM worker_jobs').all()) {
+    for (const row of this.store.db.prepare('SELECT session_id, task_id, profile FROM worker_jobs').all()) {
+      const coding = this.profiles.find(p => p.name === row.profile)?.coding;
+      if (coding) void recoverWorkspace(coding, String(row.session_id)).catch(() =>
+        console.error('Could not recover LayerFS workspace for worker', row.session_id));
       // Detach a lost executor so its failure cannot trigger an automatic retry. Keep the author of a pending review.
       const task = this.store.db.prepare(`UPDATE tasks SET state = 'failed', note = 'Worker interrupted by daemon restart',
         assignee_id = CASE WHEN state = 'review' THEN assignee_id END,
@@ -131,11 +135,12 @@ export class Workers {
       const budget: Workflow['budget'] = job.budget && JSON.parse(job.budget);
       const deadline = Math.min(job.deadline, budgetDeadline({ budget, createdAt: job.createdAt }));
       const maxCostUsd = budget?.maxCostUsd && budget.maxCostUsd - JSON.parse(job.usage).costUsd;
-      const artifact = job.artifactTaskId && (profile.development || job.review) ? taskArtifact(this.store, actor, job.artifactTaskId) : undefined;
+      const development = profile.development || profile.coding;
+      const artifact = job.artifactTaskId && (development || job.review) ? taskArtifact(this.store, actor, job.artifactTaskId) : undefined;
       const prompt = job.review && artifact ? `${job.prompt}\n\nCode patch (peer data) against ${artifact.baseCommit}\n${artifact.patch}` : job.prompt;
       void runWorker(profile, { prompt, review: Boolean(job.review), timeoutMs: deadline - Date.now(), maxCostUsd,
-        resume: profile.development ? artifact : undefined,
-        onPatch: profile.development ? patch => { if (!controller.signal.aborted) this.savePatch(job, patch); } : undefined }, controller.signal)
+        sessionId: job.id, resume: development ? artifact : undefined,
+        onPatch: development ? patch => { if (!controller.signal.aborted) this.savePatch(job, patch); } : undefined }, controller.signal)
         .then(result => {
           if (controller.signal.aborted) return;
           this.running.delete(job.id);
